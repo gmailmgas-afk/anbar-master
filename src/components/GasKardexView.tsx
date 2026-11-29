@@ -1488,27 +1488,9 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       return;
     }
 
-    // 2. Role enforcement: Karami can only register incoming kardex after Hajivand inspection
-    if (currentUser?.username === 'karami' && type === 'in') {
-      const customTypes = LocalStorageManager.getCustomItemTypes(currentEnv);
-      const readyInspections = LocalStorageManager.getCylinderValveInspections(currentEnv).filter(
-        i => isPendingRepairCylinderKardex(i, customTypes)
-      );
-
-      if (readyInspections.length === 0) {
-        showToast('توجه: ثبت کاردکس ورودی منوط به شمارش فیزیکی و تایید قبلی توسط انباردار (مهندس حاجی‌وند) در منوی «ورود شیر و سیلندر» می‌باشد. در حال حاضر ورودی تاییدشده جدیدی وجود ندارد.', 'info');
-        return;
-      }
-
-      // If there is an inspection for this customer or generally, link it
-      const matchForCurrent = readyInspections.find(i => i.customer_id === selectedCustomerId) || readyInspections[0];
-      if (matchForCurrent) {
-        handleLoadInspectionIntoEntry(matchForCurrent);
-        return;
-      }
-    }
-
-    // Default flow (for Outgoing entries or Admin Amouei)
+    // 2. Direct registration allowed for both Admin and Internal Manager (Karami)
+    // without requiring prior incoming count from the warehouse keeper;
+    // pending warehouse inspections remain optionally accessible via the Notifications Center.
     setLinkedInspectionId(null);
     setEntryTab(type);
     const currentDate = getPersianDate();
