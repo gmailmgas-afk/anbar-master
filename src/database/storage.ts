@@ -1516,6 +1516,15 @@ export class LocalStorageManager {
           m => !deletedIds.has(m.id) && !deletedIds.has(m.name)
         );
       }
+      // Ensure any newly introduced default mappings (e.g. 25kg cylinder) are present unless explicitly deleted
+      for (let i = 0; i < DEFAULT_CYLINDER_TANK_MAPPINGS.length; i++) {
+        const def = DEFAULT_CYLINDER_TANK_MAPPINGS[i];
+        if (deletedIds.has(def.id) || deletedIds.has(def.name)) continue;
+        const exists = state.cylinder_tank_mappings.some(m => m.id === def.id || m.name === def.name);
+        if (!exists) {
+          state.cylinder_tank_mappings.splice(Math.min(i, state.cylinder_tank_mappings.length), 0, JSON.parse(JSON.stringify(def)));
+        }
+      }
     }
   }
 
@@ -5563,10 +5572,16 @@ export class LocalStorageManager {
         deducedType = 'پیکنیک 1/1.5/3 لیتری';
       } else if (iname.includes('لیفتراک')) {
         deducedType = 'سیلندر لیفتراکی';
+      } else if (iname.includes('8/10') || iname.includes('۸/۱۰')) {
+        deducedType = 'سیلندر 8/10 کیلویی';
       } else if (iname.includes('50') || iname.includes('۵۰')) {
         deducedType = 'سیلندر 50 کیلویی';
+      } else if (iname.includes('25') || iname.includes('۲۵')) {
+        deducedType = 'سیلندر 25 کیلویی';
+      } else if (iname.includes('11') || iname.includes('۱۱')) {
+        deducedType = 'سیلندر 11 کیلویی';
       } else if (cylinderType && !cylinderType.includes('مخزن')) {
-        deducedType = cylinderType;
+        deducedType = normalizeCylinderType(cylinderType);
       }
       entriesToCreate.push({
         targetCylinderType: deducedType,
@@ -5578,9 +5593,10 @@ export class LocalStorageManager {
       });
     } else if (insp.valve_breakdown && (v11New > 0 || v11Used > 0 || vForkNew > 0 || vForkUsed > 0 || vPicnicNew > 0 || vPicnicUsed > 0 || vPicnic58New > 0 || vPicnic58Used > 0)) {
       if (v11New > 0 || v11Used > 0) {
-        if (cylinderType === 'سیلندر 50 کیلویی' || cylinderType === 'سیلندر 8/10 کیلویی') {
+        const normCyl = cylinderType ? normalizeCylinderType(cylinderType) : '';
+        if (normCyl === 'سیلندر 50 کیلویی' || normCyl === 'سیلندر 25 کیلویی' || normCyl === 'سیلندر 8/10 کیلویی') {
           entriesToCreate.push({
-            targetCylinderType: cylinderType,
+            targetCylinderType: normCyl,
             newValves: v11New,
             usedValves: v11Used,
             label: 'شیر نو/کهنه ۱۱/۲۵/۵۰ کیلویی',
@@ -5632,11 +5648,19 @@ export class LocalStorageManager {
         deducedType = 'پیکنیک 1/1.5/3 لیتری';
       } else if (iname.includes('لیفتراک')) {
         deducedType = 'سیلندر لیفتراکی';
-      } else if (iname.includes('11') || iname.includes('25') || iname.includes('50') || iname.includes('۱۱') || iname.includes('۲۵') || iname.includes('۵۰') || iname.includes('شیر')) {
+      } else if (iname.includes('8/10') || iname.includes('۸/۱۰')) {
+        deducedType = 'سیلندر 8/10 کیلویی';
+      } else if (iname.includes('50') || iname.includes('۵۰')) {
+        deducedType = 'سیلندر 50 کیلویی';
+      } else if (iname.includes('25') || iname.includes('۲۵')) {
+        deducedType = 'سیلندر 25 کیلویی';
+      } else if (iname.includes('11') || iname.includes('۱۱')) {
         deducedType = 'سیلندر 11 کیلویی';
+      } else if (iname.includes('شیر')) {
+        deducedType = (cylinderType && !cylinderType.includes('مخزن')) ? normalizeCylinderType(cylinderType) : 'سیلندر 11 کیلویی';
       } else {
         // Never assign valves to tanks! If cylinderType is tank, route to standard cylinder
-        deducedType = (cylinderType && !cylinderType.includes('مخزن')) ? cylinderType : 'سیلندر 11 کیلویی';
+        deducedType = (cylinderType && !cylinderType.includes('مخزن')) ? normalizeCylinderType(cylinderType) : 'سیلندر 11 کیلویی';
       }
       entriesToCreate.push({
         targetCylinderType: deducedType,
@@ -5651,13 +5675,11 @@ export class LocalStorageManager {
     let lastCreatedEntry: GasKardexEntry | undefined;
 
     for (const item of entriesToCreate) {
-      // Prior balances for this customer and cylinder type (and shared valve family for 11/25/50)
-      const is11_25_50 = is11Or25Or50CylinderType(item.targetCylinderType);
+      // Strictly separate Kardex balances per cylinder type (11kg, 25kg, 50kg each have their own Kardex)
+      const normTargetCyl = normalizeCylinderType(item.targetCylinderType);
       const prevEntries = state.gas_kardex_entries.filter(
-        k => k.customer_id === insp.customer_id && !k.is_deleted && (
-          normalizeCylinderType(k.cylinder_type) === normalizeCylinderType(item.targetCylinderType) ||
-          (is11_25_50 && is11Or25Or50CylinderType(k.cylinder_type))
-        )
+        k => k.customer_id === insp.customer_id && !k.is_deleted &&
+          normalizeCylinderType(k.cylinder_type) === normTargetCyl
       );
       const sorted = [...prevEntries].sort((a, b) => {
         const dateCmp = (a.date || '').localeCompare(b.date || '');
@@ -5665,8 +5687,7 @@ export class LocalStorageManager {
         return (a.created_at || '').localeCompare(b.created_at || '');
       });
       const lastValve = sorted[sorted.length - 1];
-      const prevCylEntries = prevEntries.filter(k => normalizeCylinderType(k.cylinder_type) === normalizeCylinderType(item.targetCylinderType));
-      const lastCyl = prevCylEntries[prevCylEntries.length - 1];
+      const lastCyl = sorted[sorted.length - 1];
       const prevCylBal = lastCyl ? lastCyl.cylinder_balance : 0;
       const prevScrapBal = lastCyl ? (lastCyl.scrap_balance ?? 0) : 0;
       const prevNewBal = lastValve ? lastValve.new_valve_balance : 0;

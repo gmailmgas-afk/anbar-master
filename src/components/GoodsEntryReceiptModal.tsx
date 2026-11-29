@@ -139,7 +139,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
 
           items.push({
             rowNum: rowCount++,
-            description: `${v.valve_name} ${isNew ? '(شیر نو استاندارد)' : '(شیر کهنه تعویض‌شده)'}`,
+            description: `${v.valve_name.replace(/متناظر\s*/g, '').replace(/\s{2,}/g, ' ').trim()} ${isNew ? '(شیر نو استاندارد)' : '(شیر کهنه تعویض‌شده)'}`,
             quantity: qty,
             quantityInWords: numberToPersianWords(qty),
             freightCost: '',
@@ -151,7 +151,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
       // 3. New valves in (if not fully covered by valve_items)
       const remainingNewValveIn = Math.max(0, (entry.new_valve_in || 0) - coveredNewValveInQty);
       if (remainingNewValveIn > 0) {
-        const vName = entry.valve_subtype ? `شیر نو (${entry.valve_subtype})` : (entry.cylinder_type ? `شیر نو متناظر ${entry.cylinder_type}` : 'شیر نو سیلندر گاز مایع');
+        const vName = entry.valve_subtype ? `شیر نو (${entry.valve_subtype})` : (entry.cylinder_type ? `شیر نو ${entry.cylinder_type}` : 'شیر نو سیلندر گاز مایع');
         items.push({
           rowNum: rowCount++,
           description: `${vName} وارده جهت نصب`,

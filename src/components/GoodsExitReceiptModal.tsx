@@ -76,6 +76,50 @@ const resolveDefaultDriverName = (explicitDriver?: string | null, customerManage
   return trimmed;
 };
 
+const sanitizeExitSavedItems = (savedItems: GoodsExitItem[], entry?: GasKardexEntry | null): GoodsExitItem[] => {
+  const cylOutQty = Number(entry?.cylinder_out) || 0;
+  const expectedRemainingNewValveOut = Math.max(0, (Number(entry?.new_valve_out) || 0) - cylOutQty);
+
+  const cleaned: GoodsExitItem[] = [];
+  for (let idx = 0; idx < savedItems.length; idx++) {
+    const item = savedItems[idx];
+    const rawDesc = (item.description || '').trim();
+    const qtyNum = Number(item.quantity) || 0;
+
+    // Drop legacy auto-generated Row 2+ valve rows containing "متناظر" or redundant cylinder-mounted new valve rows
+    if (idx > 0 && rawDesc) {
+      const hasMotanazer = /شیر\s*(?:نو|کهنه)?\s*متناظر/.test(rawDesc);
+      const isLegacyAttachedNewValveRow =
+        cylOutQty > 0 &&
+        expectedRemainingNewValveOut === 0 &&
+        qtyNum === cylOutQty &&
+        rawDesc.startsWith('شیر نو') &&
+        rawDesc.includes('ارسال و تحویل مشتری');
+      if (hasMotanazer || isLegacyAttachedNewValveRow) {
+        continue;
+      }
+    }
+
+    const cleanedDesc = rawDesc.replace(/متناظر\s*/g, '').replace(/\s{2,}/g, ' ').trim();
+    cleaned.push({
+      ...item,
+      rowNum: cleaned.length + 1,
+      description: cleanedDesc
+    });
+  }
+
+  while (cleaned.length < 3) {
+    cleaned.push({
+      rowNum: cleaned.length + 1,
+      description: '',
+      quantity: '',
+      quantityInWords: '',
+      remarks: ''
+    });
+  }
+  return cleaned;
+};
+
 export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
   isOpen,
   onClose,
@@ -205,7 +249,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
 
           items.push({
             rowNum: rowCount++,
-            description: `${v.valve_name} ${isNew ? '(شیر نو استاندارد)' : '(شیر کهنه)'}`,
+            description: `${v.valve_name.replace(/متناظر\s*/g, '').replace(/\s{2,}/g, ' ').trim()} ${isNew ? '(شیر نو استاندارد)' : '(شیر کهنه)'}`,
             quantity: qty,
             quantityInWords: numberToPersianWords(qty),
             remarks: ''
@@ -216,7 +260,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
       // 3. Outgoing new valve (exclude valves already installed on outgoing cylinders)
       const remainingNewValveOut = Math.max(0, (entry.new_valve_out || 0) - coveredNewValveQty - cylOutQty);
       if (remainingNewValveOut > 0) {
-        const vName = entry.valve_subtype ? `شیر نو (${entry.valve_subtype})` : (entry.cylinder_type ? `شیر نو متناظر ${entry.cylinder_type}` : 'شیر نو سیلندر گاز مایع');
+        const vName = entry.valve_subtype ? `شیر نو (${entry.valve_subtype})` : (entry.cylinder_type ? `شیر نو ${entry.cylinder_type}` : 'شیر نو سیلندر گاز مایع');
         items.push({
           rowNum: rowCount++,
           description: `${vName} ارسال و تحویل مشتری`,
@@ -346,7 +390,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           driverNationalId: savedInDb.driver_national_id || '',
           dispatchedQuantity: '',
           scrapBalance: '',
-          items: savedInDb.items && savedInDb.items.length > 0 ? savedInDb.items : buildInitialItems(),
+          items: savedInDb.items && savedInDb.items.length > 0 ? sanitizeExitSavedItems(savedInDb.items, entry) : buildInitialItems(),
           warehouseSigner: savedInDb.signer_1 || 'مسئول انبار و تحویل',
           driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name || movement.driver_name, customer?.manager_name),
           receiverSigner: savedInDb.signer_2 || 'سرپرست',
@@ -395,7 +439,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           driverNationalId: savedInDb.driver_national_id || '',
           dispatchedQuantity: cleanDispatchedText(savedInDb.dispatched) || cleanDispatchedText(savedInDb.waybill_number) || initialDispatched,
           scrapBalance: savedInDb.scrap_balance !== undefined ? (Number(savedInDb.scrap_balance) > 0 ? savedInDb.scrap_balance : '') : initialScrapBalance,
-          items: savedInDb.items && savedInDb.items.length > 0 ? savedInDb.items : buildInitialItems(),
+          items: savedInDb.items && savedInDb.items.length > 0 ? sanitizeExitSavedItems(savedInDb.items, entry) : buildInitialItems(),
           warehouseSigner: savedInDb.signer_1 || 'مسئول انبار و تحویل',
           driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name, customer?.manager_name),
           receiverSigner: savedInDb.signer_2 || 'سرپرست',
@@ -482,7 +526,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           driverNationalId: savedInDb.driver_national_id || '',
           dispatchedQuantity: '',
           scrapBalance: '',
-          items: savedInDb.items && savedInDb.items.length > 0 ? savedInDb.items : buildInitialItems(),
+          items: savedInDb.items && savedInDb.items.length > 0 ? sanitizeExitSavedItems(savedInDb.items, entry) : buildInitialItems(),
           warehouseSigner: savedInDb.signer_1 || 'مسئول انبار و تحویل',
           driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name || movement.driver_name, customer?.manager_name),
           receiverSigner: savedInDb.signer_2 || 'سرپرست',
@@ -536,7 +580,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           driverNationalId: savedInDb.driver_national_id || '',
           dispatchedQuantity: cleanDispatchedText(savedInDb.dispatched) || cleanDispatchedText(savedInDb.waybill_number) || initialDispatched,
           scrapBalance: savedInDb.scrap_balance !== undefined ? (Number(savedInDb.scrap_balance) > 0 ? savedInDb.scrap_balance : '') : initialScrapBalance,
-          items: savedInDb.items && savedInDb.items.length > 0 ? savedInDb.items : buildInitialItems(),
+          items: savedInDb.items && savedInDb.items.length > 0 ? sanitizeExitSavedItems(savedInDb.items, entry) : buildInitialItems(),
           warehouseSigner: savedInDb.signer_1 || 'مسئول انبار و تحویل',
           driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name, customer?.manager_name),
           receiverSigner: savedInDb.signer_2 || 'سرپرست',

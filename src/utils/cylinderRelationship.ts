@@ -153,9 +153,9 @@ export function normalizeCylinderType(type?: string | null): CylinderType {
     return 'سیلندر 50 کیلویی';
   }
 
-  // 25kg or 25kg inputs map to 'سیلندر 8/10 کیلویی' as requested by user
+  // 25kg inputs map strictly to 'سیلندر 25 کیلویی'
   if (clean.includes('25') || clean.includes('۲۵')) {
-    return 'سیلندر 8/10 کیلویی';
+    return 'سیلندر 25 کیلویی';
   }
 
   if (clean.includes('11') || clean.includes('۱۱')) {
@@ -525,14 +525,11 @@ export function getCustomerSpecificValveBalanceDetails(
   if (!customerId) return zeroDetails;
 
   const normType = normalizeCylinderType(cylinderType);
-  const is11_25_50 = is11Or25Or50CylinderType(cylinderType);
 
   let entries = allEntries.filter(e => {
     if (e.customer_id !== customerId || e.is_deleted) return false;
     const eNorm = normalizeCylinderType(e.cylinder_type);
-    if (eNorm === normType) return true;
-    if (is11_25_50 && is11Or25Or50CylinderType(eNorm)) return true;
-    return false;
+    return eNorm === normType;
   });
 
   if (!targetSubtype || targetSubtype === 'همه' || targetSubtype === 'ALL') {
@@ -765,14 +762,11 @@ export function getCylinderDetailedStock(
     forkliftValveSubtype !== 'همه'
   );
 
-  // 1. Calculate customer balance for this partitioned cylinder type
-  const is11_25_50 = is11Or25Or50CylinderType(normType);
+  // 1. Calculate customer balance strictly for this specific cylinder type (11kg, 25kg, 50kg are separate Kardexes)
   let customerFiltered = allEntries.filter(e => {
     if (e.customer_id !== customerId || e.is_deleted) return false;
     const eNorm = normalizeCylinderType(e.cylinder_type);
-    if (eNorm === normType) return true;
-    if (is11_25_50 && is11Or25Or50CylinderType(eNorm)) return true;
-    return false;
+    return eNorm === normType;
   });
 
   if (hasSpecificSubtype) {
@@ -785,24 +779,8 @@ export function getCylinderDetailedStock(
     return (a.created_at || '').localeCompare(b.created_at || '');
   });
 
-  // Normalize entries so cylinder body counts of another size don't corrupt this cylinder size,
-  // while valve quantities (which are identical and shared) are fully preserved and accumulated.
-  const normalizedSorted = sorted.map(e => {
-    const eNorm = normalizeCylinderType(e.cylinder_type);
-    if (eNorm !== normType && is11_25_50 && is11Or25Or50CylinderType(eNorm)) {
-      return {
-        ...e,
-        cylinder_in: 0,
-        cylinder_out: 0,
-        scrap_out: 0,
-        scrap_stock_in: 0
-      };
-    }
-    return e;
-  });
-
   const toRecalculate = hasSpecificSubtype
-    ? normalizedSorted.map(e => {
+    ? sorted.map(e => {
         const seg = getEntrySegregatedValveQuantities(e, forkliftValveSubtype, env);
         return {
           ...e,
@@ -812,7 +790,7 @@ export function getCylinderDetailedStock(
           used_valve_out: seg.used_valve_out
         };
       })
-    : normalizedSorted;
+    : sorted;
 
   const recalculated = recalculateKardexBalances(toRecalculate, hasSpecificSubtype);
   const lastEntry = recalculated[recalculated.length - 1];
@@ -874,8 +852,12 @@ export function getCylinderDetailedStock(
         if (pName.includes('سیلندر') && pName.includes('لیفتراک')) {
           warehouseCylinderStock += Math.max(0, productTotal);
         }
-      } else if (normType === 'سیلندر 8/10 کیلویی' || normType === 'سیلندر 25 کیلویی') {
-        if (pName.includes('سیلندر') && (pName.includes('8/10') || pName.includes('۸/۱۰') || pName.includes('25') || pName.includes('10') || pName.includes('8'))) {
+      } else if (normType === 'سیلندر 25 کیلویی') {
+        if (pName.includes('سیلندر') && (pName.includes('25') || pName.includes('۲۵'))) {
+          warehouseCylinderStock += Math.max(0, productTotal);
+        }
+      } else if (normType === 'سیلندر 8/10 کیلویی') {
+        if (pName.includes('سیلندر') && (pName.includes('8/10') || pName.includes('۸/۱۰') || pName.includes('10') || pName.includes('8'))) {
           warehouseCylinderStock += Math.max(0, productTotal);
         }
       } else if (normType === 'پیکنیک 5/6 کیلویی' || normType === 'پیکنیک 5/8 کیلویی') {

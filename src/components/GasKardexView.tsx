@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Customer,
   GasKardexEntry,
@@ -643,6 +643,8 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
     valve_items: []
   });
   const [isManualDescription, setIsManualDescription] = useState<boolean>(false);
+  const [descriptionError, setDescriptionError] = useState<string | null>(null);
+  const descriptionFieldRef = useRef<HTMLDivElement | null>(null);
 
   // Form State for New Customer
   const [newCustomerForm, setNewCustomerForm] = useState({
@@ -817,16 +819,15 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
 
   const availableValveSubtypes = useMemo(() => {
     const norm = normalizeCylinderType(selectedCylinderType);
-    const is11_25_50 = is11Or25Or50CylinderType(norm);
     const standardList = CYLINDER_VALVE_SUBTYPES_MAP[norm] || ['همه'];
 
-    // Dynamically discover any valve types recorded in entries for this customer & cylinder (or shared 11/25/50 family)
+    // Dynamically discover any valve types recorded strictly in this cylinder type's Kardex
     const recordedValveTypes = new Set<string>();
     if (currentCustomer) {
       allKardexEntries.forEach(e => {
         if (e.customer_id === currentCustomer.customer_id && !e.is_deleted) {
           const eNorm = normalizeCylinderType(e.cylinder_type);
-          const typeMatches = (eNorm === norm) || (is11_25_50 && is11Or25Or50CylinderType(eNorm));
+          const typeMatches = eNorm === norm;
           if (typeMatches) {
             if (e.valve_items && e.valve_items.length > 0) {
               e.valve_items.forEach(vi => {
@@ -866,12 +867,11 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
 
 
 
-  // Entries for selected customer and cylinder type sorted by date (Active only - excludes Trashed/Deleted entries)
-  // User Rule: شیر سیلندر 11 کیلویی برابر است با شیر سیلندر 25 کیلویی و 50 کیلویی (شیر ۱۱/۲۵/۵۰)
+  // Entries strictly partitioned per selected customer and exact cylinder type (11kg, 25kg, 50kg are separate Kardexes)
   const customerEntries = useMemo(() => {
     if (!currentCustomer) return [];
-    const isForklift = selectedCylinderType === 'سیلندر لیفتراکی';
-    const is11_25_50_selected = is11Or25Or50CylinderType(selectedCylinderType);
+    const selectedNorm = normalizeCylinderType(selectedCylinderType);
+    const isForklift = selectedNorm === 'سیلندر لیفتراکی';
     const effectiveValveSubtype = (selectedValveSubtype && selectedValveSubtype !== 'همه' && selectedValveSubtype !== 'ALL')
       ? selectedValveSubtype
       : (isForklift && selectedForkliftValveSubtype !== 'ALL' && !selectedForkliftValveSubtype.includes('تجمیعی') && selectedForkliftValveSubtype !== 'همه' ? selectedForkliftValveSubtype : undefined);
@@ -880,8 +880,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       e => {
         if (e.customer_id !== currentCustomer.customer_id || e.is_deleted) return false;
         const cType = normalizeCylinderType(e.cylinder_type);
-        const cTypeMatches = (cType === selectedCylinderType) || (is11_25_50_selected && is11Or25Or50CylinderType(cType));
-        if (!cTypeMatches) return false;
+        if (cType !== selectedNorm) return false;
         if (effectiveValveSubtype) {
           return matchesValveSubtype(e, effectiveValveSubtype, currentEnv);
         }
@@ -894,24 +893,9 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       return (a.created_at || '').localeCompare(b.created_at || '');
     });
 
-    // If an entry came from another cylinder size in the 11/25/50 family, zero out cylinder body quantities so it doesn't inflate cylinder body balance
-    const normalizedSorted = sorted.map(e => {
-      const cType = normalizeCylinderType(e.cylinder_type);
-      if (cType !== selectedCylinderType && is11_25_50_selected && is11Or25Or50CylinderType(cType)) {
-        return {
-          ...e,
-          cylinder_in: 0,
-          cylinder_out: 0,
-          scrap_out: 0,
-          scrap_stock_in: 0
-        };
-      }
-      return e;
-    });
-
     if (effectiveValveSubtype) {
       // Map entries to their exact segregated valve numbers entered for this subtype!
-      const mapped = normalizedSorted.map(e => {
+      const mapped = sorted.map(e => {
         const seg = getEntrySegregatedValveQuantities(e, effectiveValveSubtype, currentEnv);
         return {
           ...e,
@@ -924,7 +908,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       return recalculateKardexBalances(mapped, true);
     }
 
-    return recalculateKardexBalances(normalizedSorted);
+    return recalculateKardexBalances(sorted);
   }, [allKardexEntries, currentCustomer, selectedCylinderType, selectedForkliftValveSubtype, selectedValveSubtype, currentEnv]);
 
   // Count of entries per cylinder type for current customer
@@ -932,6 +916,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
     const counts: Record<string, number> = {
       'سیلندر 11 کیلویی': 0,
       'سیلندر 8/10 کیلویی': 0,
+      'سیلندر 25 کیلویی': 0,
       'سیلندر 50 کیلویی': 0,
       'سیلندر لیفتراکی': 0
     };
@@ -1179,6 +1164,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
     setEntryTab('in');
     setDailyLoadingCount(1);
     setLinkedInspectionId(insp.inspection_id);
+    setDescriptionError(null);
 
     const localCustomTypes = LocalStorageManager.getCustomItemTypes(currentEnv);
     const isRepairCylinder = isRepairCylinderInspection(insp, localCustomTypes) ||
@@ -1230,7 +1216,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       const currentNorm = normalizeCylinderType(selectedCylinderType);
       let matchedCurrent = false;
 
-      if ((currentNorm === 'سیلندر 11 کیلویی' || currentNorm === 'سیلندر 50 کیلویی' || currentNorm === 'سیلندر 8/10 کیلویی') && (v11New + v11Used > 0)) {
+      if ((currentNorm === 'سیلندر 11 کیلویی' || currentNorm === 'سیلندر 25 کیلویی' || currentNorm === 'سیلندر 50 کیلویی' || currentNorm === 'سیلندر 8/10 کیلویی') && (v11New + v11Used > 0)) {
         targetCylinderType = currentNorm;
         calcNewValves = v11New;
         calcUsedValves = v11Used;
@@ -1274,7 +1260,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
 
       // Build segregated valve items strictly matching the chosen target cylinder
       const normTarget = normalizeCylinderType(targetCylinderType);
-      if (normTarget === 'سیلندر 11 کیلویی' || normTarget === 'سیلندر 50 کیلویی' || normTarget === 'سیلندر 8/10 کیلویی') {
+      if (normTarget === 'سیلندر 11 کیلویی' || normTarget === 'سیلندر 25 کیلویی' || normTarget === 'سیلندر 50 کیلویی' || normTarget === 'سیلندر 8/10 کیلویی') {
         const bNew = insp.valve_breakdown.valves11kgNew;
         if (bNew) {
           if (Number(bNew.parsi) > 0) segregatedItemsForTarget.push({ valve_name: 'شیر نو پرسی 11/25/50 کیلویی', valve_category: 'NEW', quantity: Number(bNew.parsi), direction: 'IN' });
@@ -1541,6 +1527,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       notes: ''
     });
     setIsManualDescription(false);
+    setDescriptionError(null);
     setShowAddEntryModal(true);
   };
 
@@ -1870,11 +1857,20 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
     if (!currentCustomer) return;
 
     // Strict Anti-Injection & Input Security Guards
-    const descCheck = validateFieldSecurity(newEntry.description, 'شرح سند', { maxLength: 500 });
-    if (!descCheck.isValid) {
-      showToast(descCheck.error!, 'error');
+    const rawDesc = (newEntry.description || '').trim();
+    const descCheck = validateFieldSecurity(rawDesc, 'شرح رویداد / اقلام بار', { required: true, maxLength: 500 });
+    if (!descCheck.isValid || !descCheck.cleanValue.trim()) {
+      const errMsg = !rawDesc
+        ? 'خطا: انتخاب یا وارد کردن «شرح رویداد / اقلام بار» الزامی است و بدون تکمیل آن امکان ثبت کاردکس وجود ندارد.'
+        : (descCheck.error || 'خطا: مقدار فیلد «شرح رویداد / اقلام بار» معتبر نیست.');
+      setDescriptionError(errMsg);
+      showToast(errMsg, 'error');
+      try {
+        descriptionFieldRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      } catch {}
       return;
     }
+    setDescriptionError(null);
     const notesCheck = validateFieldSecurity(newEntry.notes, 'یادداشت', { maxLength: 1000, allowMultiline: true });
     if (!notesCheck.isValid) {
       showToast(notesCheck.error!, 'error');
@@ -1965,7 +1961,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
         if (insp?.valve_breakdown) {
           const normTarget = normalizeCylinderType(targetType);
           const items: Array<{ valve_name: string; valve_category: 'NEW' | 'USED'; quantity: number; direction: 'IN' | 'OUT' }> = [];
-          if (normTarget === 'سیلندر 11 کیلویی' || normTarget === 'سیلندر 50 کیلویی' || normTarget === 'سیلندر 8/10 کیلویی') {
+          if (normTarget === 'سیلندر 11 کیلویی' || normTarget === 'سیلندر 25 کیلویی' || normTarget === 'سیلندر 50 کیلویی' || normTarget === 'سیلندر 8/10 کیلویی') {
             const bNew = insp.valve_breakdown.valves11kgNew;
             if (bNew) {
               if (Number(bNew.parsi) > 0) items.push({ valve_name: 'شیر نو پرسی 11/25/50 کیلویی', valve_category: 'NEW', quantity: Number(bNew.parsi), direction: 'IN' });
@@ -2032,7 +2028,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
         valve_subtype: chosenForkliftValve,
         forklift_valve_type: chosenForkliftValve,
         date: dateCheck.cleanValue || getPersianDate(),
-        description: descCheck.cleanValue || (isIncoming ? 'دریافت و ورود محموله کپسول و شیرآلات' : 'ارسال و خروج محموله کپسول و بارنامه'),
+        description: descCheck.cleanValue.trim(),
         transfer_sheet_number: finalSheetNumber,
         cylinder_in: cylInVal,
         cylinder_out: cylOutVal,
@@ -2385,9 +2381,9 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
     if (!editingKardexEntry) return;
 
     // Strict Anti-Injection & Input Security Guards for Edit / Correction Form
-    const descCheck = validateFieldSecurity(editKardexForm.description, 'شرح سند / راننده', { maxLength: 500 });
-    if (!descCheck.isValid) {
-      showToast(descCheck.error!, 'error');
+    const descCheck = validateFieldSecurity(editKardexForm.description, 'شرح سند / راننده', { required: true, maxLength: 500 });
+    if (!descCheck.isValid || !descCheck.cleanValue.trim()) {
+      showToast(descCheck.error || 'تکمیل فیلد «شرح سند / راننده» الزامی است.', 'error');
       return;
     }
     const notesCheck = validateFieldSecurity(editKardexForm.notes, 'یادداشت و ملاحظات سند', { maxLength: 1000, allowMultiline: true });
@@ -3145,7 +3141,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
               <div className="relative flex flex-col gap-2 w-full lg:w-auto">
                 <div className="flex items-center gap-2 flex-wrap">
                   <select
-                    value={selectedCylinderType}
+                    value={normalizeCylinderType(selectedCylinderType)}
                     onChange={(e) => {
                       const val = normalizeCylinderType(e.target.value as CylinderType);
                       setSelectedCylinderType(val);
@@ -3156,16 +3152,15 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                     className="px-3 py-1.5 text-xs font-bold text-amber-950 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/90 hover:bg-amber-100 dark:hover:bg-amber-900/90 border-2 border-amber-400 dark:border-amber-600 rounded-xl transition-all cursor-pointer shadow-xs focus:ring-2 focus:ring-amber-500"
                     title="انتخاب سیلندر کاردکس تعمیری و مشاهده موجودی انبار و شیر متناسب"
                   >
-                    {availableCylinderTypes.map((type) => {
-                      const norm = normalizeCylinderType(type);
-                      const cStock = cylinderStocksMap[norm] || cylinderStocksMap[type];
+                    {Array.from(new Set(availableCylinderTypes.map(t => normalizeCylinderType(t)))).map((norm) => {
+                      const cStock = cylinderStocksMap[norm];
                       const rel = cStock?.relationship || getCylinderRelationshipInfo(norm, currentEnv);
                       const cylBal = cStock ? cStock.customerCylinderBalance : 0;
                       const vStock = cStock ? cStock.warehouseMatchingValveStock : 0;
                       const isForklift = norm === 'سیلندر لیفتراکی';
                       const isTank = isTankType(norm);
                       return (
-                        <option key={type} value={norm} className="bg-slate-900 text-slate-100 font-sans py-1.5">
+                        <option key={norm} value={norm} className="bg-slate-900 text-slate-100 font-sans py-1.5">
                           {norm} {isForklift ? '(مدل واحد ۲ شیره)' : ''} ◀ {isTank ? `مخزن [بدون نیاز به شیر] | موجودی انبار: ${toPersianDigits(cylBal)}` : `[شیر متناظر: ${rel.matchingValveName}] | موجودی انبار: ${toPersianDigits(vStock)}`}
                         </option>
                       );
@@ -4748,7 +4743,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                 </div>
               </div>
 
-              <div>
+              <div ref={descriptionFieldRef}>
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <label className="block text-xs font-medium text-slate-300">
                     شرح رویداد / اقلام بار *
@@ -4756,6 +4751,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      setDescriptionError(null);
                       if (isManualDescription) {
                         setIsManualDescription(false);
                       } else {
@@ -4789,6 +4785,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                   <select
                     value={newEntry.description}
                     onChange={e => {
+                      setDescriptionError(null);
                       if (e.target.value === '__MANUAL_EXCEPTION__') {
                         setIsManualDescription(true);
                         setNewEntry(prev => ({
@@ -4800,7 +4797,11 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                       setNewEntry({ ...newEntry, description: e.target.value });
                     }}
                     required
-                    className="w-full text-xs bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-slate-100 focus:outline-hidden focus:border-amber-500 cursor-pointer font-medium"
+                    className={`w-full text-xs bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 focus:outline-hidden cursor-pointer font-medium ${
+                      descriptionError
+                        ? 'border-rose-500 ring-1 ring-rose-500/60 focus:border-rose-400'
+                        : 'border-slate-700 focus:border-amber-500'
+                    }`}
                   >
                     <option value="" disabled>
                       -- انتخاب شرح از لیست اقلام تعریف‌شده --
@@ -4826,10 +4827,23 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                     required
                     maxLength={500}
                     value={newEntry.description}
-                    onChange={e => setNewEntry({ ...newEntry, description: e.target.value })}
+                    onChange={e => {
+                      if (e.target.value.trim()) setDescriptionError(null);
+                      setNewEntry({ ...newEntry, description: e.target.value });
+                    }}
                     placeholder="شرح مورد استثنا را به صورت دستی وارد کنید *"
-                    className="w-full text-xs bg-slate-950 border border-amber-500/70 rounded-xl px-3 py-2 text-slate-100 placeholder:text-slate-500 focus:outline-hidden focus:border-amber-400 font-medium"
+                    className={`w-full text-xs bg-slate-950 border rounded-xl px-3 py-2 text-slate-100 placeholder:text-slate-500 focus:outline-hidden font-medium ${
+                      descriptionError
+                        ? 'border-rose-500 ring-1 ring-rose-500/60 focus:border-rose-400'
+                        : 'border-amber-500/70 focus:border-amber-400'
+                    }`}
                   />
+                )}
+                {descriptionError && (
+                  <p className="mt-1.5 text-[11px] font-bold text-rose-400 flex items-center gap-1.5 bg-rose-950/50 border border-rose-700/60 rounded-lg px-2.5 py-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-rose-400" />
+                    <span>{descriptionError}</span>
+                  </p>
                 )}
               </div>
 
