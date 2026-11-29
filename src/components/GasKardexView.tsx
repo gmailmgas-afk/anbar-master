@@ -3731,12 +3731,12 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
         </div>
 
         {/* Scrollable Table View */}
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto overflow-y-auto max-h-[72vh] sm:max-h-[calc(100vh-140px)]">
           <table className="w-full text-right text-xs border-collapse kardex-table">
-            <thead>
+            <thead className="sticky top-0 z-20 bg-slate-950 shadow-[0_2px_8px_rgba(0,0,0,0.45)]">
               {/* Grouped Header */}
               <tr className="bg-slate-950 text-slate-300 font-semibold border-b border-slate-800 divide-x divide-slate-800/80">
-                <th colSpan={2} className="px-0.5 py-1 text-center bg-slate-900/90 text-slate-300 text-[9.5px] leading-tight w-[50px] max-w-[54px]" title="مشخصات سند">
+                <th colSpan={2} className="px-0.5 py-1 text-center bg-slate-900 text-slate-300 text-[9.5px] leading-tight w-[50px] max-w-[54px]" title="مشخصات سند">
                   مشخصات سند
                 </th>
                 <th colSpan={6} className="kardex-th-wrap px-1 py-1 text-center bg-blue-950/40 text-blue-300 text-[11px] leading-tight whitespace-normal break-all [overflow-wrap:anywhere]">
@@ -3754,13 +3754,13 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                 <th className="kardex-th-wrap px-1 py-1 text-center bg-rose-950/40 text-rose-300 text-[11px] leading-tight whitespace-normal break-all [overflow-wrap:anywhere]">
                   کنترل کیفی
                 </th>
-                <th className="sticky left-0 z-20 col-actions-vertical bg-slate-900 text-amber-400 border-r border-slate-700/90 shadow-[4px_0_12px_rgba(0,0,0,0.5)]" title="فرم و چاپ">
+                <th className="sticky left-0 z-30 col-actions-vertical bg-slate-900 text-amber-400 border-r border-slate-700/90 shadow-[4px_0_12px_rgba(0,0,0,0.5)]" title="فرم و چاپ">
                   <span className="vertical-text-20 text-[9px] text-amber-400">فرم/چاپ</span>
                 </th>
               </tr>
 
               {/* Exact 16 Columns with Divided Scrap & Total Cylinder Balance + 1 Column for Form/Print */}
-              <tr className="bg-slate-950/90 text-slate-400 font-bold border-b border-slate-800 divide-x divide-slate-800/80 text-center">
+              <tr className="bg-slate-950 text-slate-400 font-bold border-b border-slate-800 divide-x divide-slate-800/80 text-center">
                 <th className="col-vertical-date text-slate-400 font-bold border-b border-slate-800" title="تاریخ سند">
                   <span className="vertical-text-20">تاریخ</span>
                 </th>
@@ -3835,7 +3835,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                 </th>
 
                 {/* Actions / Receipt Form: Vertical with minimal space */}
-                <th className="sticky left-0 z-20 col-actions-vertical bg-slate-900 text-amber-400 border-r border-slate-700/90 shadow-[4px_0_12px_rgba(0,0,0,0.5)]" title="عملیات سند">
+                <th className="sticky left-0 z-30 col-actions-vertical bg-slate-900 text-amber-400 border-r border-slate-700/90 shadow-[4px_0_12px_rgba(0,0,0,0.5)]" title="عملیات سند">
                   <span className="vertical-text-20 text-[9.5px] font-bold text-amber-400">عملیات سند</span>
                 </th>
               </tr>
@@ -4212,7 +4212,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                   </td>
 
                   <td className="px-1 py-2 font-mono text-rose-400 font-black text-xs sm:text-sm">{formatPersianNumber(stats.totalDefective)}</td>
-                  <td className="sticky left-0 z-20 col-actions-vertical text-slate-400 font-bold bg-slate-950 border-r border-slate-700/90 shadow-[4px_0_12px_rgba(0,0,0,0.5)]" title="تکمیل">
+                  <td className="sticky left-0 z-10 col-actions-vertical text-slate-400 font-bold bg-slate-950 border-r border-slate-700/90 shadow-[4px_0_12px_rgba(0,0,0,0.5)]" title="تکمیل">
                     <span className="vertical-text-20 text-[9px] text-slate-400 font-bold">تکمیل</span>
                   </td>
                 </tr>
