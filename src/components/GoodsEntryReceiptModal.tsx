@@ -59,6 +59,21 @@ const cleanDispatchedText = (val: any): string => {
   return trimmed;
 };
 
+const resolveDefaultDriverName = (explicitDriver?: string | null, customerManagerName?: string | null): string => {
+  const trimmed = (explicitDriver || '').trim();
+  if (
+    !trimmed ||
+    trimmed === 'اسلامی' ||
+    (customerManagerName && trimmed === customerManagerName.trim()) ||
+    trimmed === 'راننده توزیع / نماینده' ||
+    trimmed === 'راننده توزیع / حمل' ||
+    trimmed === 'امضاء راننده'
+  ) {
+    return 'متفرقه';
+  }
+  return trimmed;
+};
+
 export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
   isOpen,
   onClose,
@@ -233,7 +248,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
           formNumber: savedInDb.form_number,
           date: savedInDb.date,
           sender: savedInDb.party_name || movement.customer_name || (movement as any).supplier_name || 'شرکت طرف حساب',
-          deliveredBy: savedInDb.driver_name || movement.driver_name || 'راننده توزیع / نماینده',
+          deliveredBy: resolveDefaultDriverName(savedInDb.driver_name || movement.driver_name, customer?.manager_name),
           vehicleNumber: savedInDb.plate_number || movement.plate_number || 'ایران 22 - 345 ع 78',
           receiverName: savedInDb.signer_1 || currentUser?.full_name || 'مسئول دریافت و انبار',
           driverCardOrSheba: savedInDb.driver_card_or_sheba || '',
@@ -252,7 +267,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
         formNumber: numStr,
         date: getPersianDate(movement.created_at),
         sender: movement.customer_name || (movement as any).supplier_name || customer?.name || 'شرکت طرف حساب',
-        deliveredBy: movement.driver_name || (movement.notes?.includes('راننده:') ? movement.notes.split('راننده:')[1]?.split('|')[0]?.trim() : '') || 'راننده توزیع / نماینده',
+        deliveredBy: resolveDefaultDriverName(movement.driver_name || (movement.notes?.includes('راننده:') ? movement.notes.split('راننده:')[1]?.split('|')[0]?.trim() : ''), customer?.manager_name),
         vehicleNumber: movement.plate_number || (movement.notes?.includes('خودرو:') ? movement.notes.split('خودرو:')[1]?.split('|')[0]?.trim() : '') || 'ایران 22 - 345 ع 78',
         receiverName: currentUser?.full_name || 'مسئول دریافت و انبار',
         driverCardOrSheba: '',
@@ -275,7 +290,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
           formNumber: savedInDb.form_number,
           date: savedInDb.date,
           sender: savedInDb.party_name || customer?.name || 'شرکت البرز گاز',
-          deliveredBy: savedInDb.driver_name || customer?.manager_name || 'راننده توزیع / نماینده',
+          deliveredBy: resolveDefaultDriverName(savedInDb.driver_name, customer?.manager_name),
           vehicleNumber: savedInDb.plate_number || 'ایران 22 - 345 ع 78',
           receiverName: savedInDb.signer_1 || 'مسئول دریافت و تعمیرات انبار',
           driverCardOrSheba: savedInDb.driver_card_or_sheba || '',
@@ -305,7 +320,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
       formNumber: numStr,
       date: entry?.date || '1405/06/23',
       sender: customer?.name || 'شرکت البرز گاز',
-      deliveredBy: customer?.manager_name || 'راننده توزیع / نماینده',
+      deliveredBy: 'متفرقه',
       vehicleNumber: 'ایران 22 - 345 ع 78',
       receiverName: 'مسئول دریافت و تعمیرات انبار',
       driverCardOrSheba: '',
@@ -331,7 +346,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
           formNumber: savedInDb.form_number,
           date: savedInDb.date,
           sender: savedInDb.party_name || movement.customer_name || (movement as any).supplier_name || 'شرکت طرف حساب',
-          deliveredBy: savedInDb.driver_name || movement.driver_name || 'راننده توزیع / نماینده',
+          deliveredBy: resolveDefaultDriverName(savedInDb.driver_name || movement.driver_name, customer?.manager_name),
           vehicleNumber: savedInDb.plate_number || movement.plate_number || 'ایران 22 - 345 ع 78',
           receiverName: savedInDb.signer_1 || currentUser?.full_name || 'مسئول دریافت و انبار',
           driverCardOrSheba: savedInDb.driver_card_or_sheba || '',
@@ -340,7 +355,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
           scrapBalance: '',
           items: savedInDb.items && savedInDb.items.length > 0 ? (savedInDb.items as any) : buildInitialItems(),
           warehouseSigner: savedInDb.signer_3 || 'مسئول انبار',
-          driverSigner: savedInDb.signer_4 || savedInDb.driver_name || movement.driver_name || 'امضاء راننده',
+          driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name || movement.driver_name, customer?.manager_name),
           adminSigner: 'امور اداری و مالی',
           delivererSigner: savedInDb.signer_2 || 'سرپرست'
         });
@@ -354,7 +369,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
         formNumber: numStr,
         date: getPersianDate(movement.created_at),
         sender: movement.customer_name || (movement as any).supplier_name || customer?.name || 'شرکت طرف حساب',
-        deliveredBy: movement.driver_name || (movement.notes?.includes('راننده:') ? movement.notes.split('راننده:')[1]?.split('|')[0]?.trim() : '') || 'راننده توزیع / نماینده',
+        deliveredBy: resolveDefaultDriverName(movement.driver_name || (movement.notes?.includes('راننده:') ? movement.notes.split('راننده:')[1]?.split('|')[0]?.trim() : ''), customer?.manager_name),
         vehicleNumber: movement.plate_number || (movement.notes?.includes('خودرو:') ? movement.notes.split('خودرو:')[1]?.split('|')[0]?.trim() : '') || 'ایران 22 - 345 ع 78',
         receiverName: currentUser?.full_name || 'مسئول دریافت و انبار',
         driverCardOrSheba: '',
@@ -363,7 +378,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
         scrapBalance: '',
         items: buildInitialItems(),
         warehouseSigner: 'مسئول انبار',
-        driverSigner: movement.driver_name || 'امضاء راننده',
+        driverSigner: resolveDefaultDriverName(movement.driver_name, customer?.manager_name),
         adminSigner: 'امور اداری و مالی',
         delivererSigner: 'سرپرست'
       });
@@ -381,7 +396,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
           formNumber: savedInDb.form_number,
           date: savedInDb.date,
           sender: savedInDb.party_name || customer?.name || 'شرکت البرز گاز',
-          deliveredBy: savedInDb.driver_name || customer?.manager_name || 'راننده توزیع / نماینده',
+          deliveredBy: resolveDefaultDriverName(savedInDb.driver_name, customer?.manager_name),
           vehicleNumber: savedInDb.plate_number || 'ایران 22 - 345 ع 78',
           receiverName: savedInDb.signer_1 || 'مسئول دریافت و تعمیرات انبار',
           driverCardOrSheba: savedInDb.driver_card_or_sheba || '',
@@ -390,7 +405,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
           scrapBalance: savedInDb.scrap_balance !== undefined ? (Number(savedInDb.scrap_balance) > 0 ? savedInDb.scrap_balance : '') : initialScrapBalance,
           items: savedInDb.items && savedInDb.items.length > 0 ? (savedInDb.items as any) : buildInitialItems(),
           warehouseSigner: savedInDb.signer_3 || 'مسئول انبار',
-          driverSigner: savedInDb.signer_4 || savedInDb.driver_name || 'امضاء راننده',
+          driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name, customer?.manager_name),
           adminSigner: 'امور اداری و مالی',
           delivererSigner: savedInDb.signer_2 || 'سرپرست'
         });
@@ -413,7 +428,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
       formNumber: numStr,
       date: entry?.date || '1405/06/23',
       sender: customer?.name || 'شرکت البرز گاز',
-      deliveredBy: customer?.manager_name || 'راننده توزیع / نماینده',
+      deliveredBy: 'متفرقه',
       vehicleNumber: 'ایران 22 - 345 ع 78',
       receiverName: 'مسئول دریافت و تعمیرات انبار',
       driverCardOrSheba: '',
@@ -422,7 +437,7 @@ export const GoodsEntryReceiptModal: React.FC<GoodsEntryReceiptModalProps> = ({
       scrapBalance: initialScrapBalance,
       items: buildInitialItems(),
       warehouseSigner: 'مسئول انبار',
-      driverSigner: customer?.manager_name || 'امضاء راننده',
+      driverSigner: 'متفرقه',
       adminSigner: 'امور اداری و مالی',
       delivererSigner: 'سرپرست'
     });

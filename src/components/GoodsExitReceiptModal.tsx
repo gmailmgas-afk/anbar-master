@@ -61,6 +61,21 @@ const cleanDispatchedText = (val: any): string => {
   return trimmed;
 };
 
+const resolveDefaultDriverName = (explicitDriver?: string | null, customerManagerName?: string | null): string => {
+  const trimmed = (explicitDriver || '').trim();
+  if (
+    !trimmed ||
+    trimmed === 'اسلامی' ||
+    (customerManagerName && trimmed === customerManagerName.trim()) ||
+    trimmed === 'راننده توزیع / نماینده' ||
+    trimmed === 'راننده توزیع / حمل' ||
+    trimmed === 'امضاء راننده'
+  ) {
+    return 'متفرقه';
+  }
+  return trimmed;
+};
+
 export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
   isOpen,
   onClose,
@@ -164,22 +179,24 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
       const kardexDesc = (entry.description || '').trim();
 
       // 1. Outgoing cylinder
-      if (entry.cylinder_out > 0) {
+      const cylOutQty = Number(entry.cylinder_out) || 0;
+      if (cylOutQty > 0) {
         items.push({
           rowNum: rowCount++,
           description: entry.cylinder_type ? `${entry.cylinder_type} گاز مایع ارسال و تحویل` : 'سیلندر گاز مایع 11 کیلوگرمی ارسال و تحویل',
-          quantity: entry.cylinder_out,
-          quantityInWords: numberToPersianWords(entry.cylinder_out),
+          quantity: cylOutQty,
+          quantityInWords: numberToPersianWords(cylOutQty),
           remarks: ''
         });
       }
 
-      // 2. Outgoing segregated valve items (if recorded in entry.valve_items)
+      // 2. Outgoing segregated valve items (only explicit OUT items or pure valve exits without cylinders)
       let coveredNewValveQty = 0;
       let coveredUsedValveQty = 0;
 
-      if (entry.valve_items && entry.valve_items.length > 0) {
-        const outValves = entry.valve_items.filter(v => v.direction === 'OUT' || (!v.direction && (entry.new_valve_out > 0 || entry.used_valve_out > 0)));
+      if (entry.valve_items && entry.valve_items.length > 0 && cylOutQty === 0) {
+        const isPureOutgoing = (entry.cylinder_in || 0) === 0 && (entry.new_valve_in || 0) === 0 && (entry.used_valve_in || 0) === 0;
+        const outValves = entry.valve_items.filter(v => v.direction === 'OUT' || (!v.direction && isPureOutgoing && (entry.new_valve_out > 0 || entry.used_valve_out > 0)));
         outValves.forEach(v => {
           const isNew = v.valve_category === 'NEW';
           const qty = Number(v.quantity) || 1;
@@ -196,8 +213,8 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         });
       }
 
-      // 3. Outgoing new valve (if not fully covered by valve_items)
-      const remainingNewValveOut = Math.max(0, (entry.new_valve_out || 0) - coveredNewValveQty);
+      // 3. Outgoing new valve (exclude valves already installed on outgoing cylinders)
+      const remainingNewValveOut = Math.max(0, (entry.new_valve_out || 0) - coveredNewValveQty - cylOutQty);
       if (remainingNewValveOut > 0) {
         const vName = entry.valve_subtype ? `شیر نو (${entry.valve_subtype})` : (entry.cylinder_type ? `شیر نو متناظر ${entry.cylinder_type}` : 'شیر نو سیلندر گاز مایع');
         items.push({
@@ -281,9 +298,22 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
       }
     }
 
+    // Deduplicate identical rows (description + quantity) and reindex
+    const seenKeys = new Set<string>();
+    const dedupedItems: GoodsExitItem[] = [];
+    for (const item of items) {
+      const descKey = (item.description || '').trim();
+      const qtyKey = String(item.quantity ?? '').trim();
+      const key = `${descKey}__${qtyKey}`;
+      if (descKey && seenKeys.has(key)) continue;
+      if (descKey) seenKeys.add(key);
+      dedupedItems.push({ ...item, rowNum: dedupedItems.length + 1 });
+    }
+    rowCount = dedupedItems.length + 1;
+
     // Default 3 rows for single-page A5 print
-    while (items.length < 3) {
-      items.push({
+    while (dedupedItems.length < 3) {
+      dedupedItems.push({
         rowNum: rowCount++,
         description: '',
         quantity: '',
@@ -292,7 +322,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
       });
     }
 
-    return items;
+    return dedupedItems;
   };
 
   // Check if there is already a saved receipt in the database for this entry
@@ -310,7 +340,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           receiver: savedInDb.party_name || movement.customer_name || (movement as any).supplier_name || 'شرکت طرف حساب',
           vehicleType: savedInDb.vehicle_type || 'خاور مسقف',
           plateNumber: savedInDb.plate_number || movement.plate_number || 'ایران 22 - 345 ع 78',
-          driverName: savedInDb.driver_name || movement.driver_name || 'راننده توزیع / حمل',
+          driverName: resolveDefaultDriverName(savedInDb.driver_name || movement.driver_name, customer?.manager_name),
           waybillNumber: savedInDb.waybill_number || movement.waybill_number || movement.reference_id || '98432',
           driverCardOrSheba: savedInDb.driver_card_or_sheba || '',
           driverNationalId: savedInDb.driver_national_id || '',
@@ -318,7 +348,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           scrapBalance: '',
           items: savedInDb.items && savedInDb.items.length > 0 ? savedInDb.items : buildInitialItems(),
           warehouseSigner: savedInDb.signer_1 || 'مسئول انبار و تحویل',
-          driverSigner: savedInDb.signer_4 || savedInDb.driver_name || movement.driver_name || 'امضاء راننده',
+          driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name || movement.driver_name, customer?.manager_name),
           receiverSigner: savedInDb.signer_2 || 'سرپرست',
           financeSigner: savedInDb.signer_3 || 'امور مالی و حسابداری'
         };
@@ -331,7 +361,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         receiver: movement.customer_name || (movement as any).supplier_name || customer?.name || 'شرکت طرف حساب',
         vehicleType: 'خاور مسقف',
         plateNumber: movement.plate_number || (movement.notes?.includes('خودرو:') ? movement.notes.split('خودرو:')[1]?.split('|')[0]?.trim() : '') || 'ایران 22 - 345 ع 78',
-        driverName: movement.driver_name || (movement.notes?.includes('راننده:') ? movement.notes.split('راننده:')[1]?.split('|')[0]?.trim() : '') || 'راننده توزیع / حمل',
+        driverName: resolveDefaultDriverName(movement.driver_name || (movement.notes?.includes('راننده:') ? movement.notes.split('راننده:')[1]?.split('|')[0]?.trim() : ''), customer?.manager_name),
         waybillNumber: movement.waybill_number || movement.reference_id || '98432',
         dispatchedQuantity: '',
         scrapBalance: '',
@@ -339,7 +369,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         driverCardOrSheba: '',
         driverNationalId: '',
         warehouseSigner: 'مسئول انبار و تحویل',
-        driverSigner: movement.driver_name || 'امضاء راننده',
+        driverSigner: resolveDefaultDriverName(movement.driver_name, customer?.manager_name),
         receiverSigner: 'سرپرست',
         financeSigner: 'امور مالی و حسابداری'
       };
@@ -359,7 +389,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           receiver: savedInDb.party_name || productionEntry?.customer_name || customer?.name || 'شرکت طرف حساب',
           vehicleType: savedInDb.vehicle_type || 'خاور مسقف',
           plateNumber: savedInDb.plate_number || productionEntry?.plate_number || 'ایران 22 - 345 ع 78',
-          driverName: savedInDb.driver_name || productionEntry?.driver_name || customer?.manager_name || 'راننده توزیع / حمل',
+          driverName: resolveDefaultDriverName(savedInDb.driver_name || productionEntry?.driver_name, customer?.manager_name),
           waybillNumber: cleanDispatchedText(savedInDb.waybill_number) || cleanDispatchedText(productionEntry?.waybill_number) || cleanDispatchedText(entry?.waybill_number) || entryDispatchedText || '',
           driverCardOrSheba: savedInDb.driver_card_or_sheba || '',
           driverNationalId: savedInDb.driver_national_id || '',
@@ -367,7 +397,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           scrapBalance: savedInDb.scrap_balance !== undefined ? (Number(savedInDb.scrap_balance) > 0 ? savedInDb.scrap_balance : '') : initialScrapBalance,
           items: savedInDb.items && savedInDb.items.length > 0 ? savedInDb.items : buildInitialItems(),
           warehouseSigner: savedInDb.signer_1 || 'مسئول انبار و تحویل',
-          driverSigner: savedInDb.signer_4 || savedInDb.driver_name || 'امضاء راننده',
+          driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name, customer?.manager_name),
           receiverSigner: savedInDb.signer_2 || 'سرپرست',
           financeSigner: savedInDb.signer_3 || 'امور مالی و حسابداری'
         };
@@ -389,7 +419,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         receiver: productionEntry.customer_name || customer?.name || productionEntry.destination_or_source || 'سفارش‌دهنده ام‌گاز',
         vehicleType: productionEntry.plate_number ? 'کامیونت / خاور حمل سیلندر' : 'خاور مسقف',
         plateNumber: productionEntry.plate_number || 'ایران 22 - 345 ع 78',
-        driverName: productionEntry.driver_name || 'راننده توزیع / حمل',
+        driverName: resolveDefaultDriverName(productionEntry.driver_name, customer?.manager_name),
         waybillNumber: productionEntry.waybill_number || '98432',
         dispatchedQuantity: initialDispatched,
         scrapBalance: '',
@@ -397,7 +427,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         driverCardOrSheba: '',
         driverNationalId: '',
         warehouseSigner: 'مسئول انبار و تحویل',
-        driverSigner: productionEntry.driver_name || 'امضاء راننده',
+        driverSigner: resolveDefaultDriverName(productionEntry.driver_name, customer?.manager_name),
         receiverSigner: 'سرپرست',
         financeSigner: 'امور مالی و حسابداری'
       };
@@ -418,7 +448,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
       receiver: customer?.name || 'شرکت البرز گاز',
       vehicleType: 'خاور مسقف',
       plateNumber: 'ایران 22 - 345 ع 78',
-      driverName: customer?.manager_name || 'راننده توزیع / حمل',
+      driverName: 'متفرقه',
       waybillNumber: cleanDispatchedText(entry?.waybill_number) || entryDispatchedText || '',
       dispatchedQuantity: initialDispatched,
       scrapBalance: initialScrapBalance,
@@ -426,7 +456,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
       driverCardOrSheba: '',
       driverNationalId: '',
       warehouseSigner: 'مسئول انبار و تحویل',
-      driverSigner: customer?.manager_name || 'امضاء راننده',
+      driverSigner: 'متفرقه',
       receiverSigner: 'سرپرست',
       financeSigner: 'امور مالی و حسابداری'
     };
@@ -446,7 +476,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           receiver: savedInDb.party_name || movement.customer_name || (movement as any).supplier_name || 'شرکت طرف حساب',
           vehicleType: savedInDb.vehicle_type || 'خاور مسقف',
           plateNumber: savedInDb.plate_number || movement.plate_number || 'ایران 22 - 345 ع 78',
-          driverName: savedInDb.driver_name || movement.driver_name || 'راننده توزیع / حمل',
+          driverName: resolveDefaultDriverName(savedInDb.driver_name || movement.driver_name, customer?.manager_name),
           waybillNumber: savedInDb.waybill_number || movement.waybill_number || movement.reference_id || '98432',
           driverCardOrSheba: savedInDb.driver_card_or_sheba || '',
           driverNationalId: savedInDb.driver_national_id || '',
@@ -454,7 +484,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           scrapBalance: '',
           items: savedInDb.items && savedInDb.items.length > 0 ? savedInDb.items : buildInitialItems(),
           warehouseSigner: savedInDb.signer_1 || 'مسئول انبار و تحویل',
-          driverSigner: savedInDb.signer_4 || savedInDb.driver_name || movement.driver_name || 'امضاء راننده',
+          driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name || movement.driver_name, customer?.manager_name),
           receiverSigner: savedInDb.signer_2 || 'سرپرست',
           financeSigner: savedInDb.signer_3 || 'امور مالی و حسابداری'
         });
@@ -470,7 +500,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         receiver: movement.customer_name || (movement as any).supplier_name || customer?.name || 'شرکت طرف حساب',
         vehicleType: 'خاور مسقف',
         plateNumber: movement.plate_number || (movement.notes?.includes('خودرو:') ? movement.notes.split('خودرو:')[1]?.split('|')[0]?.trim() : '') || 'ایران 22 - 345 ع 78',
-        driverName: movement.driver_name || (movement.notes?.includes('راننده:') ? movement.notes.split('راننده:')[1]?.split('|')[0]?.trim() : '') || 'راننده توزیع / حمل',
+        driverName: resolveDefaultDriverName(movement.driver_name || (movement.notes?.includes('راننده:') ? movement.notes.split('راننده:')[1]?.split('|')[0]?.trim() : ''), customer?.manager_name),
         waybillNumber: movement.waybill_number || movement.reference_id || '98432',
         dispatchedQuantity: '',
         scrapBalance: '',
@@ -478,7 +508,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         driverCardOrSheba: '',
         driverNationalId: '',
         warehouseSigner: 'مسئول انبار و تحویل',
-        driverSigner: movement.driver_name || 'امضاء راننده',
+        driverSigner: resolveDefaultDriverName(movement.driver_name, customer?.manager_name),
         receiverSigner: 'سرپرست',
         financeSigner: 'امور مالی و حسابداری'
       });
@@ -500,7 +530,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           receiver: savedInDb.party_name || productionEntry?.customer_name || customer?.name || 'شرکت طرف حساب',
           vehicleType: savedInDb.vehicle_type || 'خاور مسقف',
           plateNumber: savedInDb.plate_number || productionEntry?.plate_number || 'ایران 22 - 345 ع 78',
-          driverName: savedInDb.driver_name || productionEntry?.driver_name || customer?.manager_name || 'راننده توزیع / حمل',
+          driverName: resolveDefaultDriverName(savedInDb.driver_name || productionEntry?.driver_name, customer?.manager_name),
           waybillNumber: cleanDispatchedText(savedInDb.waybill_number) || cleanDispatchedText(productionEntry?.waybill_number) || cleanDispatchedText(entry?.waybill_number) || entryDispatchedText || '',
           driverCardOrSheba: savedInDb.driver_card_or_sheba || '',
           driverNationalId: savedInDb.driver_national_id || '',
@@ -508,7 +538,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           scrapBalance: savedInDb.scrap_balance !== undefined ? (Number(savedInDb.scrap_balance) > 0 ? savedInDb.scrap_balance : '') : initialScrapBalance,
           items: savedInDb.items && savedInDb.items.length > 0 ? savedInDb.items : buildInitialItems(),
           warehouseSigner: savedInDb.signer_1 || 'مسئول انبار و تحویل',
-          driverSigner: savedInDb.signer_4 || savedInDb.driver_name || 'امضاء راننده',
+          driverSigner: resolveDefaultDriverName(savedInDb.signer_4 || savedInDb.driver_name, customer?.manager_name),
           receiverSigner: savedInDb.signer_2 || 'سرپرست',
           financeSigner: savedInDb.signer_3 || 'امور مالی و حسابداری'
         });
@@ -532,7 +562,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         receiver: productionEntry.customer_name || customer?.name || productionEntry.destination_or_source || 'سفارش‌دهنده ام‌گاز',
         vehicleType: productionEntry.plate_number ? 'کامیونت / خاور حمل بار' : 'خاور مسقف',
         plateNumber: productionEntry.plate_number || 'ایران 22 - 345 ع 78',
-        driverName: productionEntry.driver_name || 'راننده توزیع / حمل',
+        driverName: resolveDefaultDriverName(productionEntry.driver_name, customer?.manager_name),
         waybillNumber: productionEntry.waybill_number || '98432',
         driverCardOrSheba: '',
         driverNationalId: '',
@@ -540,7 +570,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         scrapBalance: '',
         items: buildInitialItems(),
         warehouseSigner: 'مسئول انبار و تحویل',
-        driverSigner: productionEntry.driver_name || 'امضاء راننده',
+        driverSigner: resolveDefaultDriverName(productionEntry.driver_name, customer?.manager_name),
         receiverSigner: 'سرپرست',
         financeSigner: 'امور مالی و حسابداری'
       });
@@ -562,7 +592,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
       receiver: customer?.name || 'شرکت البرز گاز',
       vehicleType: 'خاور مسقف',
       plateNumber: 'ایران 22 - 345 ع 78',
-      driverName: customer?.manager_name || 'راننده توزیع / حمل',
+      driverName: 'متفرقه',
       waybillNumber: cleanDispatchedText(entry?.waybill_number) || entryDispatchedText || '',
       driverCardOrSheba: '',
       driverNationalId: '',
@@ -570,11 +600,11 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
       scrapBalance: initialScrapBalance,
       items: buildInitialItems(),
       warehouseSigner: 'مسئول انبار و تحویل',
-      driverSigner: customer?.manager_name || 'امضاء راننده',
+      driverSigner: 'متفرقه',
       receiverSigner: 'سرپرست',
       financeSigner: 'امور مالی و حسابداری'
     });
-  }, [entry?.entry_id, entry?.description, entry?.dispatched, entry?.scrap_balance, productionEntry?.entry_id, productionEntry?.dispatch_out, movement?.movement_id, movement?.quantity, isOpen, currentEnv, customer?.name]);
+  }, [entry?.entry_id, entry?.description, entry?.cylinder_out, entry?.new_valve_out, entry?.used_valve_out, entry?.scrap_out, entry?.dispatched, entry?.scrap_balance, productionEntry?.entry_id, productionEntry?.dispatch_out, movement?.movement_id, movement?.quantity, isOpen, currentEnv, customer?.name]);
 
   const handleGenerateNextSerial = () => {
     const nextSerial = allocateNextUniqueReceiptNumber(currentEnv, 'EXIT');
