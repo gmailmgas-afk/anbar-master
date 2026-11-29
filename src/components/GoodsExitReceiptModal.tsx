@@ -161,6 +161,8 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
         });
       }
     } else if (entry) {
+      const kardexDesc = (entry.description || '').trim();
+
       // 1. Outgoing cylinder
       if (entry.cylinder_out > 0) {
         items.push({
@@ -258,6 +260,24 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
           quantityInWords: numberToPersianWords(entry.used_valve_in),
           remarks: ''
         });
+      }
+
+      // Match row 1 description (شرح) exactly to Kardex description
+      if (kardexDesc) {
+        if (items.length > 0) {
+          items[0].description = kardexDesc;
+        } else {
+          const fallbackQty = Number(entry.scrap_stock_in || 0) > 0
+            ? Number(entry.scrap_stock_in)
+            : '';
+          items.push({
+            rowNum: rowCount++,
+            description: kardexDesc,
+            quantity: fallbackQty,
+            quantityInWords: typeof fallbackQty === 'number' && fallbackQty > 0 ? numberToPersianWords(fallbackQty) : '',
+            remarks: ''
+          });
+        }
       }
     }
 
@@ -554,7 +574,7 @@ export const GoodsExitReceiptModal: React.FC<GoodsExitReceiptModalProps> = ({
       receiverSigner: 'سرپرست',
       financeSigner: 'امور مالی و حسابداری'
     });
-  }, [entry?.entry_id, entry?.dispatched, entry?.scrap_balance, productionEntry?.entry_id, productionEntry?.dispatch_out, movement?.movement_id, movement?.quantity, isOpen, currentEnv, customer?.name]);
+  }, [entry?.entry_id, entry?.description, entry?.dispatched, entry?.scrap_balance, productionEntry?.entry_id, productionEntry?.dispatch_out, movement?.movement_id, movement?.quantity, isOpen, currentEnv, customer?.name]);
 
   const handleGenerateNextSerial = () => {
     const nextSerial = allocateNextUniqueReceiptNumber(currentEnv, 'EXIT');
