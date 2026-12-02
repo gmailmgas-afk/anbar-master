@@ -36,7 +36,8 @@ import {
   extractValveBrand,
   getEntrySegregatedValveQuantities,
   getCustomerSpecificValveBalance,
-  getCustomerSpecificValveBalanceDetails
+  getCustomerSpecificValveBalanceDetails,
+  computeKardexEntriesWithSharedValves
 } from '../utils/cylinderRelationship';
 import {
   FileSpreadsheet,
@@ -820,14 +821,15 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
   const availableValveSubtypes = useMemo(() => {
     const norm = normalizeCylinderType(selectedCylinderType);
     const standardList = CYLINDER_VALVE_SUBTYPES_MAP[norm] || ['همه'];
+    const isFamily = is11Or25Or50CylinderType(norm);
 
-    // Dynamically discover any valve types recorded strictly in this cylinder type's Kardex
+    // Dynamically discover any valve types recorded in this cylinder type (or shared 11/25/50 valve family)
     const recordedValveTypes = new Set<string>();
     if (currentCustomer) {
       allKardexEntries.forEach(e => {
         if (e.customer_id === currentCustomer.customer_id && !e.is_deleted) {
           const eNorm = normalizeCylinderType(e.cylinder_type);
-          const typeMatches = eNorm === norm;
+          const typeMatches = isFamily ? is11Or25Or50CylinderType(eNorm) : eNorm === norm;
           if (typeMatches) {
             if (e.valve_items && e.valve_items.length > 0) {
               e.valve_items.forEach(vi => {
@@ -867,49 +869,28 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
 
 
 
-  // Entries strictly partitioned per selected customer and exact cylinder type (11kg, 25kg, 50kg are separate Kardexes)
-  const customerEntries = useMemo(() => {
-    if (!currentCustomer) return [];
+  // Entries strictly partitioned per selected customer and exact cylinder type (11kg, 25kg, 50kg are separate Kardexes),
+  // with new & used valve balances linked directly across the shared 11/25/50kg valve family.
+  const computedLedger = useMemo(() => {
+    if (!currentCustomer) {
+      return computeKardexEntriesWithSharedValves(undefined, [], selectedCylinderType);
+    }
     const selectedNorm = normalizeCylinderType(selectedCylinderType);
     const isForklift = selectedNorm === 'سیلندر لیفتراکی';
     const effectiveValveSubtype = (selectedValveSubtype && selectedValveSubtype !== 'همه' && selectedValveSubtype !== 'ALL')
       ? selectedValveSubtype
       : (isForklift && selectedForkliftValveSubtype !== 'ALL' && !selectedForkliftValveSubtype.includes('تجمیعی') && selectedForkliftValveSubtype !== 'همه' ? selectedForkliftValveSubtype : undefined);
 
-    const filtered = allKardexEntries.filter(
-      e => {
-        if (e.customer_id !== currentCustomer.customer_id || e.is_deleted) return false;
-        const cType = normalizeCylinderType(e.cylinder_type);
-        if (cType !== selectedNorm) return false;
-        if (effectiveValveSubtype) {
-          return matchesValveSubtype(e, effectiveValveSubtype, currentEnv);
-        }
-        return true;
-      }
+    return computeKardexEntriesWithSharedValves(
+      currentCustomer.customer_id,
+      allKardexEntries,
+      selectedNorm,
+      effectiveValveSubtype,
+      currentEnv
     );
-    const sorted = [...filtered].sort((a, b) => {
-      const dateCmp = (a.date || '').localeCompare(b.date || '');
-      if (dateCmp !== 0) return dateCmp;
-      return (a.created_at || '').localeCompare(b.created_at || '');
-    });
-
-    if (effectiveValveSubtype) {
-      // Map entries to their exact segregated valve numbers entered for this subtype!
-      const mapped = sorted.map(e => {
-        const seg = getEntrySegregatedValveQuantities(e, effectiveValveSubtype, currentEnv);
-        return {
-          ...e,
-          new_valve_in: seg.new_valve_in,
-          new_valve_out: seg.new_valve_out,
-          used_valve_in: seg.used_valve_in,
-          used_valve_out: seg.used_valve_out
-        };
-      });
-      return recalculateKardexBalances(mapped, true);
-    }
-
-    return recalculateKardexBalances(sorted);
   }, [allKardexEntries, currentCustomer, selectedCylinderType, selectedForkliftValveSubtype, selectedValveSubtype, currentEnv]);
+
+  const customerEntries = computedLedger.entries;
 
   // Count of entries per cylinder type for current customer
   const cylinderTypeCounts = useMemo(() => {
@@ -934,6 +915,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
   const cylinderStocksMap = useMemo(() => {
     if (!currentCustomer) return {} as Record<CylinderType, CylinderDetailedStockStatus>;
     const map: Partial<Record<CylinderType, CylinderDetailedStockStatus>> = {};
+    const selectedNorm = normalizeCylinderType(selectedCylinderType);
     const activeSub = (selectedValveSubtype && selectedValveSubtype !== 'همه' && selectedValveSubtype !== 'ALL')
       ? selectedValveSubtype
       : (selectedForkliftValveSubtype !== 'ALL' && !selectedForkliftValveSubtype.includes('تجمیعی') && selectedForkliftValveSubtype !== 'همه' ? selectedForkliftValveSubtype : undefined);
@@ -941,12 +923,17 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
     availableCylinderTypes.forEach(t => {
       const norm = normalizeCylinderType(t);
       const isFork = norm === 'سیلندر لیفتراکی';
+      const applySub = isFork
+        ? (selectedNorm === 'سیلندر لیفتراکی' ? activeSub : undefined)
+        : (norm === selectedNorm || (is11Or25Or50CylinderType(norm) && is11Or25Or50CylinderType(selectedNorm)))
+          ? activeSub
+          : undefined;
       map[t] = getCylinderDetailedStock(
         currentEnv,
         currentCustomer.customer_id,
         t,
         allKardexEntries,
-        isFork ? activeSub : (norm === selectedCylinderType ? activeSub : undefined)
+        applySub
       );
     });
     return map as Record<CylinderType, CylinderDetailedStockStatus>;
@@ -955,14 +942,17 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
   // Active selected cylinder stock status
   const currentCylinderStockStatus = useMemo(() => {
     if (!currentCustomer) return null;
+    const activeSub = (selectedValveSubtype && selectedValveSubtype !== 'همه' && selectedValveSubtype !== 'ALL')
+      ? selectedValveSubtype
+      : (selectedCylinderType === 'سیلندر لیفتراکی' ? selectedForkliftValveSubtype : undefined);
     return cylinderStocksMap[selectedCylinderType] || getCylinderDetailedStock(
       currentEnv,
       currentCustomer.customer_id,
       selectedCylinderType,
       allKardexEntries,
-      selectedCylinderType === 'سیلندر لیفتراکی' ? selectedForkliftValveSubtype : undefined
+      activeSub
     );
-  }, [cylinderStocksMap, currentCustomer, selectedCylinderType, currentEnv, allKardexEntries, selectedForkliftValveSubtype]);
+  }, [cylinderStocksMap, currentCustomer, selectedCylinderType, currentEnv, allKardexEntries, selectedForkliftValveSubtype, selectedValveSubtype]);
 
   // Trashed / Deleted entries across the system (Recycle Bin)
   const trashedEntries = useMemo(() => {
@@ -1046,6 +1036,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
   }, [customerEntries, sheetDirectionFilter, sheetNumberFilter, tableFilterQuery, startDate, endDate]);
 
   // Ledger summary metrics strictly for current customer
+  // Cylinder & scrap balances stay isolated per cylinder type; 11/25/50kg valve balances stay linked across all three.
   const stats = useMemo(() => {
     const last = customerEntries[customerEntries.length - 1];
     const totalScrapStockIn = customerEntries.reduce((acc, cur) => acc + (cur.scrap_stock_in || 0), 0);
@@ -1056,8 +1047,8 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       currentCylinders: last ? last.cylinder_balance : 0,
       currentScrap: last ? Math.max(0, last.scrap_balance || 0) : 0,
       netTempScrap, // خالص ذخیره انبار ضایعات (موقت ماهانه که خروج ضایعات از آن کم می‌کند)
-      currentNewValves: last ? last.new_valve_balance : 0,
-      currentUsedValves: last ? (last.used_valve_balance ?? 0) : 0,
+      currentNewValves: computedLedger.sharedCurrentNewValves,
+      currentUsedValves: computedLedger.sharedCurrentUsedValves,
       totalEntries: customerEntries.length,
       totalDispatched: customerEntries.filter(cur => Boolean(resolveKardexDispatchedOrWaybill(cur))).length,
       totalDefective: customerEntries.reduce((acc, cur) => acc + (cur.defective || 0), 0),
@@ -1070,7 +1061,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       totalUsedValveIn: customerEntries.reduce((acc, cur) => acc + (cur.used_valve_in || 0), 0),
       totalUsedValveOut: customerEntries.reduce((acc, cur) => acc + (cur.used_valve_out || 0), 0)
     };
-  }, [customerEntries]);
+  }, [customerEntries, computedLedger]);
 
   // Filtered customer list for instant suggestions (name, company, province, id)
   const filteredCustomers = useMemo(() => {
@@ -1782,12 +1773,26 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       ) {
         return next;
       }
+      const editCylType = normalizeCylinderType(next.cylinder_type || selectedCylinderType);
       const editIdx = customerEntries.findIndex(e => e.entry_id === editingKardexEntry?.entry_id);
       const prevEntry = editIdx > 0 ? customerEntries[editIdx - 1] : null;
       const prevCyl = prevEntry ? (prevEntry.cylinder_balance || 0) : 0;
       const prevScrap = prevEntry ? Math.max(0, prevEntry.scrap_balance || 0) : 0;
-      const prevNewValves = prevEntry ? (prevEntry.new_valve_balance || 0) : 0;
-      const prevUsedValves = prevEntry ? (prevEntry.used_valve_balance || 0) : 0;
+
+      // For 11/25/50kg rows, previous valve balance comes from the shared chronological 11/25/50 pool
+      let prevValveEntry = prevEntry;
+      if (is11Or25Or50CylinderType(editCylType) && editingKardexEntry) {
+        const famIdx = computedLedger.sharedFamilyChronological.findIndex(
+          e => e.entry_id === editingKardexEntry.entry_id
+        );
+        if (famIdx > 0) {
+          prevValveEntry = computedLedger.sharedFamilyChronological[famIdx - 1];
+        } else if (famIdx === 0) {
+          prevValveEntry = null;
+        }
+      }
+      const prevNewValves = prevValveEntry ? (prevValveEntry.new_valve_balance || 0) : 0;
+      const prevUsedValves = prevValveEntry ? (prevValveEntry.used_valve_balance || 0) : 0;
 
       const cylIn = field === 'cylinder_in' ? (Number(value) || 0) : (Number(next.cylinder_in) || 0);
       const cylOut = field === 'cylinder_out' ? (Number(value) || 0) : (Number(next.cylinder_out) || 0);
@@ -1822,7 +1827,6 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       // مانده شیر کهنه = مانده قبل + ورودی شیر کهنه - خروج شیر کهنه
       const calculatedUsedValveBal = prevUsedValves + usedValveIn - usedValveOut;
 
-      const editCylType = normalizeCylinderType(next.cylinder_type || selectedCylinderType);
       if (isTankType(editCylType)) {
         return {
           ...next,
@@ -1952,7 +1956,14 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       const calculatedUsedValveBal = prevUsedValves + usedValveInVal - usedValveOutVal;
 
       const isForkliftCyl = targetType === 'سیلندر لیفتراکی';
-      const chosenForkliftValve = isForkliftCyl ? (newEntry.forklift_valve_type || newEntry.valve_subtype || 'شیر بوتانی لیفتراکی') : undefined;
+      const chosenForkliftValve = isForkliftCyl
+        ? (newEntry.forklift_valve_type || newEntry.valve_subtype || 'شیر بوتانی لیفتراکی')
+        : undefined;
+      const chosenValveSubtype = isForkliftCyl
+        ? chosenForkliftValve
+        : (!isTankType(targetType) && selectedValveSubtype && selectedValveSubtype !== 'همه' && selectedValveSubtype !== 'ALL'
+            ? selectedValveSubtype
+            : undefined);
 
       let resolvedValveItems = newEntry.valve_items && newEntry.valve_items.length > 0 ? newEntry.valve_items : undefined;
       if (!resolvedValveItems && linkedInspectionId) {
@@ -2025,7 +2036,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
         customer_id: currentCustomer.customer_id,
         customer_name: currentCustomer.name,
         cylinder_type: targetType,
-        valve_subtype: chosenForkliftValve,
+        valve_subtype: chosenValveSubtype,
         forklift_valve_type: chosenForkliftValve,
         date: dateCheck.cleanValue || getPersianDate(),
         description: descCheck.cleanValue.trim(),
@@ -2416,6 +2427,11 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
 
     const isEditForklift = normalizeCylinderType(editKardexForm.cylinder_type || editingKardexEntry.cylinder_type) === 'سیلندر لیفتراکی';
     const chosenEditForkliftValve = isEditForklift ? (editKardexForm.forklift_valve_type || editKardexForm.valve_subtype || 'شیر بوتانی لیفتراکی') : undefined;
+    const chosenEditValveSubtype = isEditForklift
+      ? chosenEditForkliftValve
+      : (editKardexForm.valve_subtype && !editKardexForm.valve_subtype.includes('لیفتراکی')
+          ? editKardexForm.valve_subtype
+          : undefined);
 
     const res = LocalStorageManager.updateKardexEntry(
       currentEnv,
@@ -2423,7 +2439,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
       {
         cylinder_type: editKardexForm.cylinder_type || editingKardexEntry.cylinder_type || 'سیلندر 11 کیلویی',
         forklift_valve_type: chosenEditForkliftValve,
-        valve_subtype: chosenEditForkliftValve,
+        valve_subtype: chosenEditValveSubtype,
         date: dateCheck.cleanValue,
         transfer_sheet_number: sheetCheck.cleanValue,
         description: descCheck.cleanValue,
@@ -2604,7 +2620,7 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
   const handleExportExcel = () => {
     if (!currentCustomer) return;
     const entriesToExport = displayedEntries.length > 0 ? displayedEntries : customerEntries;
-    exportKardexToXLSX(currentCustomer.name, entriesToExport, selectedCylinderType);
+    exportKardexToXLSX(currentCustomer.name, entriesToExport, selectedCylinderType, true);
     const filterNote = (startDate || endDate) ? ` در بازه ${startDate || 'ابتدا'} تا ${endDate || 'امروز'}` : '';
     showToast(`فایل اکسل راست‌به‌چپ (RTL) کاردکس گاز «${currentCustomer.name}» (${selectedCylinderType}) شامل ${formatPersianNumber(entriesToExport.length)} ردیف${filterNote} با موفقیت تولید شد.`);
   };
@@ -3182,20 +3198,36 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                         <>
                           <span
                             className="px-2 py-1 rounded-lg bg-amber-950/90 text-amber-300 border border-amber-700/80 font-bold flex items-center gap-1 shadow-xs"
-                            title="مانده شیر نو متعلق به این مشتری در کاردکس تعمیر سیلندر"
+                            title={
+                              is11Or25Or50CylinderType(selectedCylinderType)
+                                ? 'مانده مشترک شیر نو متعلق به این مشتری در کاردکس‌های ۱۱، ۲۵ و ۵۰ کیلویی'
+                                : 'مانده شیر نو متعلق به این مشتری در کاردکس تعمیر سیلندر'
+                            }
                           >
-                            <span className="font-sans text-[10px] text-amber-400 font-normal">مانده شیر نو مشتری:</span>
-                            <strong className="text-amber-200">{formatPersianNumber(currentCylinderStockStatus.customerNewValveBalance)}</strong>
+                            <span className="font-sans text-[10px] text-amber-400 font-normal">
+                              {is11Or25Or50CylinderType(selectedCylinderType) ? 'مانده شیر نو (مشترک ۱۱/۲۵/۵۰):' : 'مانده شیر نو مشتری:'}
+                            </span>
+                            <strong className={currentCylinderStockStatus.customerNewValveBalance < 0 ? 'text-rose-300' : 'text-amber-200'}>
+                              {formatPersianNumber(currentCylinderStockStatus.customerNewValveBalance)}
+                            </strong>
                             <span className="text-[9px] font-sans text-amber-400">عدد</span>
                           </span>
 
-                          {currentCylinderStockStatus.customerUsedValveBalance > 0 && (
+                          {currentCylinderStockStatus.customerUsedValveBalance !== 0 && (
                             <span
                               className="px-2 py-1 rounded-lg bg-slate-900/90 text-slate-300 border border-slate-700/80 font-bold flex items-center gap-1 shadow-xs"
-                              title="مانده شیر کهنه و داغی متعلق به این مشتری در کاردکس تعمیر سیلندر"
+                              title={
+                                is11Or25Or50CylinderType(selectedCylinderType)
+                                  ? 'مانده مشترک شیر کهنه و داغی متعلق به این مشتری در کاردکس‌های ۱۱، ۲۵ و ۵۰ کیلویی'
+                                  : 'مانده شیر کهنه و داغی متعلق به این مشتری در کاردکس تعمیر سیلندر'
+                              }
                             >
-                              <span className="font-sans text-[10px] text-slate-400 font-normal">مانده داغی مشتری:</span>
-                              <strong className="text-slate-200">{formatPersianNumber(currentCylinderStockStatus.customerUsedValveBalance)}</strong>
+                              <span className="font-sans text-[10px] text-slate-400 font-normal">
+                                {is11Or25Or50CylinderType(selectedCylinderType) ? 'مانده داغی (مشترک ۱۱/۲۵/۵۰):' : 'مانده داغی مشتری:'}
+                              </span>
+                              <strong className={currentCylinderStockStatus.customerUsedValveBalance < 0 ? 'text-rose-300' : 'text-slate-200'}>
+                                {formatPersianNumber(currentCylinderStockStatus.customerUsedValveBalance)}
+                              </strong>
                               <span className="text-[9px] font-sans text-slate-400">عدد</span>
                             </span>
                           )}
@@ -3316,7 +3348,11 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                   <div>
                     <h3 className="text-xs font-black text-slate-100 flex items-center gap-1.5 flex-wrap">
                       <span>موجودی تفکیک‌شده شیرآلات:</span>
-                      <span className="text-amber-400 font-extrabold">{normalizeCylinderType(selectedCylinderType)}</span>
+                      <span className="text-amber-400 font-extrabold">
+                        {is11Or25Or50CylinderType(selectedCylinderType)
+                          ? `${normalizeCylinderType(selectedCylinderType)} (استخر مشترک شیر ۱۱/۲۵/۵۰)`
+                          : normalizeCylinderType(selectedCylinderType)}
+                      </span>
                       <span className="text-slate-400 font-normal">| مشتری: {currentCustomer.name}</span>
                     </h3>
                   </div>
@@ -3844,9 +3880,21 @@ export const GasKardexView: React.FC<GasKardexViewProps> = ({
                     {customerEntries.length === 0 ? (
                       <>
                         <p className="text-sm text-slate-400 font-medium">
-                          تراکنشی برای طرف حساب «{currentCustomer?.name}» یافت نشد.
+                          تراکنشی در کاردکس {normalizeCylinderType(selectedCylinderType)} برای طرف حساب «{currentCustomer?.name}» یافت نشد.
                         </p>
-                        <p className="text-xs text-slate-600 mt-1">
+                        {is11Or25Or50CylinderType(selectedCylinderType) && (stats.currentNewValves !== 0 || stats.currentUsedValves !== 0) && (
+                          <div className="mt-2.5 inline-flex flex-wrap items-center justify-center gap-2 px-3 py-1.5 rounded-xl bg-amber-950/60 border border-amber-700/60 text-xs">
+                            <span className="text-amber-300 font-bold">مانده مشترک شیر (۱۱ / ۲۵ / ۵۰ کیلویی):</span>
+                            <span className={`font-mono font-black ${stats.currentNewValves < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
+                              شیر نو: {formatPersianNumber(stats.currentNewValves)}
+                            </span>
+                            <span className="text-slate-600">|</span>
+                            <span className={`font-mono font-black ${stats.currentUsedValves < 0 ? 'text-rose-300' : 'text-amber-300'}`}>
+                              شیر کهنه: {formatPersianNumber(stats.currentUsedValves)}
+                            </span>
+                          </div>
+                        )}
+                        <p className="text-xs text-slate-600 mt-1.5">
                           می‌توانید با دکمه «ثبت سطر کاردکس» یا «ورود از اکسل» اطلاعات را ثبت فرمایید.
                         </p>
                       </>

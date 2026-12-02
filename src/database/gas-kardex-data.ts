@@ -237,10 +237,20 @@ export const KARDEX_EXCEL_COLUMNS = [
   'معیوب'
 ];
 
-export function exportKardexToXLSX(customerName: string, entries: GasKardexEntry[], cylinderType?: string) {
-  const sorted = recalculateKardexBalances(
-    [...entries].sort((a, b) => a.date.localeCompare(b.date))
-  );
+export function exportKardexToXLSX(
+  customerName: string,
+  entries: GasKardexEntry[],
+  cylinderType?: string,
+  preservePrecalculatedBalances: boolean = false
+) {
+  const chronologicallySorted = [...entries].sort((a, b) => {
+    const d = (a.date || '').localeCompare(b.date || '');
+    if (d !== 0) return d;
+    return (a.created_at || '').localeCompare(b.created_at || '');
+  });
+  const sorted = preservePrecalculatedBalances
+    ? chronologicallySorted
+    : recalculateKardexBalances(chronologicallySorted);
 
   const rows: (string | number)[][] = [
     KARDEX_EXCEL_COLUMNS,

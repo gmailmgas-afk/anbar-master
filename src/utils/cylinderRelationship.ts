@@ -214,21 +214,24 @@ export const CYLINDER_VALVE_SUBTYPES_MAP: Record<string, string[]> = {
     'بوتان ۲۵ کیلویی',
     'پرسی ۲۵ کیلویی',
     'عراقی ۲۵ کیلویی',
-    'ایران گازی ۲۵ کیلویی'
+    'ایران گازی ۲۵ کیلویی',
+    'پاساری ۲۵ کیلویی'
   ],
   'سیلندر 25 کیلویی': [
     'همه',
     'بوتان ۲۵ کیلویی',
     'پرسی ۲۵ کیلویی',
     'عراقی ۲۵ کیلویی',
-    'ایران گازی ۲۵ کیلویی'
+    'ایران گازی ۲۵ کیلویی',
+    'پاساری ۲۵ کیلویی'
   ],
   'سیلندر 50 کیلویی': [
     'همه',
     'بوتان ۵۰ کیلویی',
     'پرسی ۵۰ کیلویی',
     'عراقی ۵۰ کیلویی',
-    'ایران گازی ۵۰ کیلویی'
+    'ایران گازی ۵۰ کیلویی',
+    'پاساری ۵۰ کیلویی'
   ],
   'پیکنیک 1/1.5/3 لیتری': [
     'همه',
@@ -389,9 +392,11 @@ export function getEntrySegregatedValveQuantities(
   const entrySub = entry.valve_subtype || entry.forklift_valve_type;
   if (entrySub) {
     if (extractValveBrand(entrySub) === targetBrand) {
+      const colCylOut = Number(entry.cylinder_out) || 0;
+      const colNewOut = Number(entry.new_valve_out) || 0;
       return {
         new_valve_in: Number(entry.new_valve_in) || 0,
-        new_valve_out: Number(entry.new_valve_out) || 0,
+        new_valve_out: (colCylOut > 0 && colNewOut <= 0) ? colCylOut : colNewOut,
         used_valve_in: Number(entry.used_valve_in) || 0,
         used_valve_out: Number(entry.used_valve_out) || 0,
         isSegregated: true
@@ -407,29 +412,43 @@ export function getEntrySegregatedValveQuantities(
     }
   }
 
-  // 4. From description text regex if contains brand name with numbers
-  if (entry.description || entry.notes) {
-    const text = cleanPersianText(`${entry.description || ''} ${entry.notes || ''}`);
+  // 4. From description text or single-brand columns
+  if (entry.description || entry.notes || entry.custom_item_name) {
+    const text = cleanPersianText(`${entry.description || ''} ${entry.notes || ''} ${entry.custom_item_name || ''}`);
     const brandLabel = targetBrand === 'BUTANE' ? 'بوتان' : (targetBrand === 'PARSI' ? 'پرسی' : (targetBrand === 'PASSARI' ? 'پاساری' : (targetBrand === 'IRAN_GAZI' ? 'ایران' : 'عراقی')));
-    if (text.includes(brandLabel)) {
-      const regex = new RegExp(`${brandLabel}[^۰-۹0-9]*([۰-۹0-9]+)`, 'i');
-      const m = text.match(regex);
-      if (m) {
-        const val = parseInt(cleanPersianText(m[1]).replace(/[^0-9]/g, ''), 10) || 0;
-        if (val > 0) {
-          segNewIn = val;
-          found = true;
-        }
+    const matchesTargetText = targetBrand === 'PARSI'
+      ? ((text.includes('پرس') && !text.includes('پاسار')) || text.toLowerCase().includes('parsi'))
+      : text.includes(brandLabel);
+
+    if (matchesTargetText) {
+      const otherBrands = ['بوتان', 'پرسی', 'پاساری', 'ایران', 'عراقی'].filter(b => b !== brandLabel);
+      const hasOtherBrands = otherBrands.some(ob => {
+        if (ob === 'پرسی') return text.includes('پرسی') || (text.includes('پرس') && !text.includes('پاسار'));
+        return text.includes(ob);
+      });
+
+      const colNewIn = Number(entry.new_valve_in) || 0;
+      const colCylOut = Number(entry.cylinder_out) || 0;
+      const colNewOut = (colCylOut > 0 && !(Number(entry.new_valve_out) > 0)) ? colCylOut : (Number(entry.new_valve_out) || 0);
+      const colUsedIn = Number(entry.used_valve_in) || 0;
+      const colUsedOut = Number(entry.used_valve_out) || 0;
+      const hasNumericCols = colNewIn > 0 || colNewOut > 0 || colUsedIn > 0 || colUsedOut > 0;
+
+      if (!hasOtherBrands && hasNumericCols) {
+        segNewIn = colNewIn;
+        segNewOut = colNewOut;
+        segUsedIn = colUsedIn;
+        segUsedOut = colUsedOut;
       } else {
-        // Only use full values if no other competing brand names are in description
-        const otherBrands = ['بوتان', 'پرسی', 'پاساری', 'ایران', 'عراقی'].filter(b => b !== brandLabel);
-        const hasOtherBrands = otherBrands.some(ob => text.includes(ob));
-        if (!hasOtherBrands) {
-          segNewIn = Number(entry.new_valve_in) || 0;
-          segNewOut = Number(entry.new_valve_out) || 0;
-          segUsedIn = Number(entry.used_valve_in) || 0;
-          segUsedOut = Number(entry.used_valve_out) || 0;
-          found = true;
+        // Strip capacity numbers (e.g. 11 کیلویی, 25 کیلویی, 50 کیلویی) before matching quantity regex
+        const strippedText = text.replace(/([۰-۹0-9]+(?:\s*\/\s*[۰-۹0-9]+)*)\s*(?:کیلویی|کیلوگرم|کیلو|لیتری|لیتر)/gi, '');
+        const regex = new RegExp(`${brandLabel}[^۰-۹0-9]*([۰-۹0-9]+)`, 'i');
+        const m = strippedText.match(regex);
+        if (m) {
+          const val = parseInt(cleanPersianText(m[1]).replace(/[^0-9]/g, ''), 10) || 0;
+          if (val > 0) {
+            segNewIn = val;
+          }
         }
       }
     }
@@ -492,6 +511,161 @@ export function matchesValveSubtype(entry: GasKardexEntry, targetSubtype?: strin
   return matchesForkliftSubtype(entry, targetSubtype, env);
 }
 
+export interface ComputedKardexLedgerResult {
+  entries: GasKardexEntry[];
+  sharedFamilyChronological: GasKardexEntry[];
+  sharedCurrentNewValves: number;
+  sharedCurrentUsedValves: number;
+  sharedTotalNewValveIn: number;
+  sharedTotalNewValveOut: number;
+  sharedTotalUsedValveIn: number;
+  sharedTotalUsedValveOut: number;
+  isShared112550Family: boolean;
+}
+
+/**
+ * Computes a customer's Kardex rows strictly separated by cylinder type (11kg, 25kg, 50kg, 8/10kg, etc.)
+ * for cylinder & scrap ledgers, while directly linking the shared valve pool (new & used valves,
+ * both aggregate and per brand) across all 11kg, 8/10kg, 25kg, and 50kg cylinder Kardexes of that customer.
+ */
+export function computeKardexEntriesWithSharedValves(
+  customerId: string | undefined,
+  allEntries: GasKardexEntry[],
+  cylinderType: string,
+  valveSubtype?: string,
+  env?: RuntimeEnvironment
+): ComputedKardexLedgerResult {
+  const emptyResult: ComputedKardexLedgerResult = {
+    entries: [],
+    sharedFamilyChronological: [],
+    sharedCurrentNewValves: 0,
+    sharedCurrentUsedValves: 0,
+    sharedTotalNewValveIn: 0,
+    sharedTotalNewValveOut: 0,
+    sharedTotalUsedValveIn: 0,
+    sharedTotalUsedValveOut: 0,
+    isShared112550Family: false
+  };
+  if (!customerId) return emptyResult;
+
+  const normType = normalizeCylinderType(cylinderType);
+  const isFamily = is11Or25Or50CylinderType(normType);
+  const hasSpecificSubtype = Boolean(
+    valveSubtype &&
+    valveSubtype !== 'ALL' &&
+    !valveSubtype.includes('تجمیعی') &&
+    valveSubtype !== 'همه'
+  );
+
+  const sortChronologically = (list: GasKardexEntry[]) =>
+    [...list].sort((a, b) => {
+      const dateCmp = (a.date || '').localeCompare(b.date || '');
+      if (dateCmp !== 0) return dateCmp;
+      const createdCmp = (a.created_at || '').localeCompare(b.created_at || '');
+      if (createdCmp !== 0) return createdCmp;
+      return (a.entry_id || '').localeCompare(b.entry_id || '');
+    });
+
+  const applySubtypeQuantities = (list: GasKardexEntry[]) =>
+    hasSpecificSubtype
+      ? list.map(e => {
+          const seg = getEntrySegregatedValveQuantities(e, valveSubtype, env);
+          return {
+            ...e,
+            new_valve_in: seg.new_valve_in,
+            new_valve_out: seg.new_valve_out,
+            used_valve_in: seg.used_valve_in,
+            used_valve_out: seg.used_valve_out
+          };
+        })
+      : list;
+
+  // 1. Cylinder-specific ledger (11kg, 25kg, 50kg, 8/10kg stay completely separate for rows & cylinder/scrap balances)
+  const typeFiltered = allEntries.filter(e => {
+    if (e.customer_id !== customerId || e.is_deleted) return false;
+    if (normalizeCylinderType(e.cylinder_type) !== normType) return false;
+    if (hasSpecificSubtype) return matchesValveSubtype(e, valveSubtype, env);
+    return true;
+  });
+
+  const sortedType = sortChronologically(typeFiltered);
+  const mappedType = applySubtypeQuantities(sortedType);
+  const typeRecalculated = recalculateKardexBalances(mappedType, hasSpecificSubtype);
+
+  if (!isFamily || isTankType(normType)) {
+    const lastType = typeRecalculated[typeRecalculated.length - 1];
+    const zeroValves = isTankType(normType);
+    const cleanedEntries = zeroValves
+      ? typeRecalculated.map(e => ({
+          ...e,
+          new_valve_in: 0,
+          new_valve_out: 0,
+          new_valve_balance: 0,
+          used_valve_in: 0,
+          used_valve_out: 0,
+          used_valve_balance: 0
+        }))
+      : typeRecalculated;
+
+    return {
+      entries: cleanedEntries,
+      sharedFamilyChronological: cleanedEntries,
+      sharedCurrentNewValves: zeroValves ? 0 : (lastType ? (lastType.new_valve_balance ?? 0) : 0),
+      sharedCurrentUsedValves: zeroValves ? 0 : (lastType ? (lastType.used_valve_balance ?? 0) : 0),
+      sharedTotalNewValveIn: zeroValves ? 0 : cleanedEntries.reduce((s, e) => s + (e.new_valve_in || 0), 0),
+      sharedTotalNewValveOut: zeroValves ? 0 : cleanedEntries.reduce((s, e) => s + (e.new_valve_out || 0), 0),
+      sharedTotalUsedValveIn: zeroValves ? 0 : cleanedEntries.reduce((s, e) => s + (e.used_valve_in || 0), 0),
+      sharedTotalUsedValveOut: zeroValves ? 0 : cleanedEntries.reduce((s, e) => s + (e.used_valve_out || 0), 0),
+      isShared112550Family: false
+    };
+  }
+
+  // 2. Shared valve pool across ALL 11kg / 8-10kg / 25kg / 50kg Kardexes for this customer
+  const familyFiltered = allEntries.filter(e => {
+    if (e.customer_id !== customerId || e.is_deleted) return false;
+    if (!is11Or25Or50CylinderType(e.cylinder_type)) return false;
+    if (hasSpecificSubtype) return matchesValveSubtype(e, valveSubtype, env);
+    return true;
+  });
+
+  const sortedFamily = sortChronologically(familyFiltered);
+  const mappedFamily = applySubtypeQuantities(sortedFamily);
+  const familyRecalculated = recalculateKardexBalances(mappedFamily, hasSpecificSubtype);
+
+  const familyValveBalanceById = new Map<string, { new_valve_balance: number; used_valve_balance: number }>();
+  familyRecalculated.forEach(fe => {
+    familyValveBalanceById.set(fe.entry_id, {
+      new_valve_balance: fe.new_valve_balance ?? 0,
+      used_valve_balance: fe.used_valve_balance ?? 0
+    });
+  });
+
+  // Overlay shared running new & used valve balances onto the cylinder-specific rows
+  const entriesWithSharedValves = typeRecalculated.map(e => {
+    const shared = familyValveBalanceById.get(e.entry_id);
+    if (!shared) return e;
+    return {
+      ...e,
+      new_valve_balance: shared.new_valve_balance,
+      used_valve_balance: shared.used_valve_balance
+    };
+  });
+
+  const lastFamily = familyRecalculated[familyRecalculated.length - 1];
+
+  return {
+    entries: entriesWithSharedValves,
+    sharedFamilyChronological: familyRecalculated,
+    sharedCurrentNewValves: lastFamily ? (lastFamily.new_valve_balance ?? 0) : 0,
+    sharedCurrentUsedValves: lastFamily ? (lastFamily.used_valve_balance ?? 0) : 0,
+    sharedTotalNewValveIn: familyRecalculated.reduce((s, e) => s + (e.new_valve_in || 0), 0),
+    sharedTotalNewValveOut: familyRecalculated.reduce((s, e) => s + (e.new_valve_out || 0), 0),
+    sharedTotalUsedValveIn: familyRecalculated.reduce((s, e) => s + (e.used_valve_in || 0), 0),
+    sharedTotalUsedValveOut: familyRecalculated.reduce((s, e) => s + (e.used_valve_out || 0), 0),
+    isShared112550Family: true
+  };
+}
+
 export interface SegregatedCustomerValveBalanceDetails {
   new_balance: number;
   used_balance: number;
@@ -504,7 +678,7 @@ export interface SegregatedCustomerValveBalanceDetails {
 
 /**
  * Computes exact segregated valve balance details (New, Used, Total) for a customer and cylinder type.
- * Supports the 11/25/50kg valve family cleanly and eliminates all brand leakage.
+ * Supports the shared 11/25/50kg valve family cleanly across all sizes and eliminates brand leakage.
  */
 export function getCustomerSpecificValveBalanceDetails(
   customerId: string | undefined,
@@ -525,27 +699,31 @@ export function getCustomerSpecificValveBalanceDetails(
   if (!customerId) return zeroDetails;
 
   const normType = normalizeCylinderType(cylinderType);
+  if (isTankType(normType)) return zeroDetails;
 
-  let entries = allEntries.filter(e => {
+  const isFamily = is11Or25Or50CylinderType(normType);
+  const entries = allEntries.filter(e => {
     if (e.customer_id !== customerId || e.is_deleted) return false;
     const eNorm = normalizeCylinderType(e.cylinder_type);
-    return eNorm === normType;
+    return isFamily ? is11Or25Or50CylinderType(eNorm) : eNorm === normType;
   });
 
   if (!targetSubtype || targetSubtype === 'همه' || targetSubtype === 'ALL') {
     const sorted = [...entries].sort((a, b) => {
       const dateCmp = (a.date || '').localeCompare(b.date || '');
       if (dateCmp !== 0) return dateCmp;
-      return (a.created_at || '').localeCompare(b.created_at || '');
+      const createdCmp = (a.created_at || '').localeCompare(b.created_at || '');
+      if (createdCmp !== 0) return createdCmp;
+      return (a.entry_id || '').localeCompare(b.entry_id || '');
     });
     const recalc = recalculateKardexBalances(sorted);
     const last = recalc[recalc.length - 1];
-    const newBal = last ? (last.new_valve_balance || 0) : 0;
-    const usedBal = last ? Math.max(0, last.used_valve_balance ?? 0) : 0;
-    const totalNewIn = sorted.reduce((sum, e) => sum + (Number(e.new_valve_in) || 0), 0);
-    const totalNewOut = sorted.reduce((sum, e) => sum + (Number(e.new_valve_out) || 0), 0);
-    const totalUsedIn = sorted.reduce((sum, e) => sum + (Number(e.used_valve_in) || 0), 0);
-    const totalUsedOut = sorted.reduce((sum, e) => sum + (Number(e.used_valve_out) || 0), 0);
+    const newBal = last ? (last.new_valve_balance ?? 0) : 0;
+    const usedBal = last ? (last.used_valve_balance ?? 0) : 0;
+    const totalNewIn = recalc.reduce((sum, e) => sum + (Number(e.new_valve_in) || 0), 0);
+    const totalNewOut = recalc.reduce((sum, e) => sum + (Number(e.new_valve_out) || 0), 0);
+    const totalUsedIn = recalc.reduce((sum, e) => sum + (Number(e.used_valve_in) || 0), 0);
+    const totalUsedOut = recalc.reduce((sum, e) => sum + (Number(e.used_valve_out) || 0), 0);
 
     return {
       new_balance: newBal,
@@ -564,6 +742,7 @@ export function getCustomerSpecificValveBalanceDetails(
   let totalUsedOut = 0;
 
   entries.forEach(e => {
+    if (!matchesValveSubtype(e, targetSubtype, env)) return;
     const seg = getEntrySegregatedValveQuantities(e, targetSubtype, env);
     totalNewIn += seg.new_valve_in;
     totalNewOut += seg.new_valve_out;
@@ -572,7 +751,7 @@ export function getCustomerSpecificValveBalanceDetails(
   });
 
   const newBal = totalNewIn - totalNewOut;
-  const usedBal = Math.max(0, totalUsedIn - totalUsedOut);
+  const usedBal = totalUsedIn - totalUsedOut;
 
   return {
     new_balance: newBal,
@@ -755,50 +934,21 @@ export function getCylinderDetailedStock(
   const normType = normalizeCylinderType(cylinderType);
   const relationship = getCylinderRelationshipInfo(normType, env, forkliftValveSubtype);
 
-  const hasSpecificSubtype = Boolean(
-    forkliftValveSubtype &&
-    forkliftValveSubtype !== 'ALL' &&
-    !forkliftValveSubtype.includes('تجمیعی') &&
-    forkliftValveSubtype !== 'همه'
+  // 1. Calculate customer cylinder & scrap balances strictly for this specific cylinder type,
+  //    while linking customer new/used valve balances across the shared 11kg/25kg/50kg family.
+  const computed = computeKardexEntriesWithSharedValves(
+    customerId,
+    allEntries,
+    normType,
+    forkliftValveSubtype,
+    env
   );
-
-  // 1. Calculate customer balance strictly for this specific cylinder type (11kg, 25kg, 50kg are separate Kardexes)
-  let customerFiltered = allEntries.filter(e => {
-    if (e.customer_id !== customerId || e.is_deleted) return false;
-    const eNorm = normalizeCylinderType(e.cylinder_type);
-    return eNorm === normType;
-  });
-
-  if (hasSpecificSubtype) {
-    customerFiltered = customerFiltered.filter(e => matchesValveSubtype(e, forkliftValveSubtype, env));
-  }
-
-  const sorted = [...customerFiltered].sort((a, b) => {
-    const dateCmp = (a.date || '').localeCompare(b.date || '');
-    if (dateCmp !== 0) return dateCmp;
-    return (a.created_at || '').localeCompare(b.created_at || '');
-  });
-
-  const toRecalculate = hasSpecificSubtype
-    ? sorted.map(e => {
-        const seg = getEntrySegregatedValveQuantities(e, forkliftValveSubtype, env);
-        return {
-          ...e,
-          new_valve_in: seg.new_valve_in,
-          new_valve_out: seg.new_valve_out,
-          used_valve_in: seg.used_valve_in,
-          used_valve_out: seg.used_valve_out
-        };
-      })
-    : sorted;
-
-  const recalculated = recalculateKardexBalances(toRecalculate, hasSpecificSubtype);
-  const lastEntry = recalculated[recalculated.length - 1];
+  const lastEntry = computed.entries[computed.entries.length - 1];
 
   const customerCylinderBalance = lastEntry ? lastEntry.cylinder_balance : 0;
   const customerScrapBalance = lastEntry ? Math.max(0, lastEntry.scrap_balance || 0) : 0;
-  const customerNewValveBalance = relationship.isTank ? 0 : (lastEntry ? lastEntry.new_valve_balance : 0);
-  const customerUsedValveBalance = relationship.isTank ? 0 : (lastEntry ? Math.max(0, lastEntry.used_valve_balance ?? 0) : 0);
+  const customerNewValveBalance = relationship.isTank ? 0 : computed.sharedCurrentNewValves;
+  const customerUsedValveBalance = relationship.isTank ? 0 : computed.sharedCurrentUsedValves;
 
   // 2. Calculate physical warehouse stock of matching valve and nut STRICTLY for this cylinder
   let warehouseMatchingValveStock = 0;
@@ -888,6 +1038,6 @@ export function getCylinderDetailedStock(
     warehouseMatchingValveStock,
     warehouseMatchingNutStock,
     warehouseCylinderStock,
-    totalEntriesCount: customerFiltered.length
+    totalEntriesCount: computed.entries.length
   };
 }

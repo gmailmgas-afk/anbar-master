@@ -3422,6 +3422,36 @@ export class LocalStorageManager {
         if (targetIndex >= 0) state.gas_kardex_entries[targetIndex] = rec;
       });
     });
+
+    // Second pass: Link new & used valve balances across all 11kg, 8/10kg, 25kg, and 50kg cylinder Kardexes
+    // while keeping cylinder_balance & scrap_balance strictly separate per cylinder type.
+    const shared112550Entries = state.gas_kardex_entries.filter(
+      k => k.customer_id === custId && !k.is_deleted && is11Or25Or50CylinderType(k.cylinder_type)
+    );
+    if (shared112550Entries.length > 0) {
+      const sortedFamily = [...shared112550Entries].sort((a, b) => {
+        const dateCmp = (a.date || '').localeCompare(b.date || '');
+        if (dateCmp !== 0) return dateCmp;
+        const createdCmp = (a.created_at || '').localeCompare(b.created_at || '');
+        if (createdCmp !== 0) return createdCmp;
+        return (a.entry_id || '').localeCompare(b.entry_id || '');
+      });
+      const recalcFamily = recalculateKardexBalances(sortedFamily);
+      recalcFamily.forEach(rf => {
+        const idx = state.gas_kardex_entries.findIndex(e => e.entry_id === rf.entry_id);
+        if (idx >= 0) {
+          state.gas_kardex_entries[idx] = {
+            ...state.gas_kardex_entries[idx],
+            new_valve_in: rf.new_valve_in,
+            new_valve_out: rf.new_valve_out,
+            new_valve_balance: rf.new_valve_balance,
+            used_valve_in: rf.used_valve_in,
+            used_valve_out: rf.used_valve_out,
+            used_valve_balance: rf.used_valve_balance
+          };
+        }
+      });
+    }
   }
 
   // Goods Receipt Specific Helpers
@@ -5684,12 +5714,29 @@ export class LocalStorageManager {
       const sorted = [...prevEntries].sort((a, b) => {
         const dateCmp = (a.date || '').localeCompare(b.date || '');
         if (dateCmp !== 0) return dateCmp;
-        return (a.created_at || '').localeCompare(b.created_at || '');
+        const createdCmp = (a.created_at || '').localeCompare(b.created_at || '');
+        if (createdCmp !== 0) return createdCmp;
+        return (a.entry_id || '').localeCompare(b.entry_id || '');
       });
-      const lastValve = sorted[sorted.length - 1];
       const lastCyl = sorted[sorted.length - 1];
       const prevCylBal = lastCyl ? lastCyl.cylinder_balance : 0;
       const prevScrapBal = lastCyl ? (lastCyl.scrap_balance ?? 0) : 0;
+
+      // Valve balance is shared across all 11kg, 8/10kg, 25kg, and 50kg cylinder Kardexes for the customer
+      const prevValveEntries = is11Or25Or50CylinderType(normTargetCyl)
+        ? state.gas_kardex_entries.filter(
+            k => k.customer_id === insp.customer_id && !k.is_deleted && is11Or25Or50CylinderType(k.cylinder_type)
+          )
+        : prevEntries;
+      const sortedValves = [...prevValveEntries].sort((a, b) => {
+        const dateCmp = (a.date || '').localeCompare(b.date || '');
+        if (dateCmp !== 0) return dateCmp;
+        const createdCmp = (a.created_at || '').localeCompare(b.created_at || '');
+        if (createdCmp !== 0) return createdCmp;
+        return (a.entry_id || '').localeCompare(b.entry_id || '');
+      });
+      const recalcValves = recalculateKardexBalances(sortedValves);
+      const lastValve = recalcValves[recalcValves.length - 1];
       const prevNewBal = lastValve ? lastValve.new_valve_balance : 0;
       const prevUsedBal = lastValve ? (lastValve.used_valve_balance ?? 0) : 0;
 
